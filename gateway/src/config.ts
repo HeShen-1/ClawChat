@@ -2,25 +2,33 @@ import fs from 'fs';
 import path from 'path';
 import YAML from 'yaml';
 
+export interface GatewayConfig {
+  host: string;
+  port: number;
+  httpPort: number;
+}
+
+export interface RunnerConfig {
+  host: string;
+  port: number;
+}
+
+export interface QQTriggerConfig {
+  group: { at: boolean; keyword: string[] };
+  private: { enabled: boolean };
+}
+
+export interface QQChannelConfig {
+  enabled: boolean;
+  wsEndpoint: string;
+  trigger: QQTriggerConfig;
+}
+
 export interface Config {
-  gateway: {
-    host: string;
-    port: number;
-    httpPort: number;
-  };
-  runner: {
-    host: string;
-    port: number;
-  };
+  gateway: GatewayConfig;
+  runner: RunnerConfig;
   channels: {
-    qq: {
-      enabled: boolean;
-      wsEndpoint: string;
-      trigger: {
-        group: { at: boolean; keyword: string[] };
-        private: { enabled: boolean };
-      };
-    };
+    qq: QQChannelConfig;
   };
 }
 
