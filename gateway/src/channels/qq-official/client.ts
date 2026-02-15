@@ -10,6 +10,8 @@ export class QQOfficialClient {
   private heartbeatInterval: NodeJS.Timeout | null = null;
   private token: string = '';
   private intents: number = 0;
+  private tokenRefreshTimer: NodeJS.Timeout | null = null;
+  private tokenExpiresAt: number = 0;
 
   constructor(config: QQOfficialConfig) {
     this.config = config;
@@ -36,9 +38,41 @@ export class QQOfficialClient {
     const data = await response.json();
     if (data.access_token) {
       this.token = data.access_token;
-      console.log('Token fetched successfully, expires in:', data.expires_in);
+      const expiresIn = data.expires_in || 3600;
+      this.tokenExpiresAt = Date.now() + (expiresIn - 300) * 1000;
+      console.log('Token fetched successfully, expires in:', expiresIn, 'seconds');
+      
+      this.scheduleTokenRefresh(expiresIn - 300);
     } else {
       throw new Error(`Failed to fetch token: ${JSON.stringify(data)}`);
+    }
+  }
+
+  private scheduleTokenRefresh(secondsUntilRefresh: number): void {
+    if (this.tokenRefreshTimer) {
+      clearTimeout(this.tokenRefreshTimer);
+    }
+    
+    const refreshMs = Math.max(secondsUntilRefresh * 1000, 60000);
+    
+    this.tokenRefreshTimer = setTimeout(async () => {
+      console.log('Token refresh: refreshing token...');
+      try {
+        await this.fetchToken();
+        console.log('Token refreshed successfully');
+      } catch (error) {
+        console.error('Token refresh failed:', error);
+        setTimeout(() => this.scheduleTokenRefresh(60), 60000);
+      }
+    }, refreshMs);
+    
+    console.log(`Token refresh scheduled in ${Math.round(refreshMs / 1000 / 60)} minutes`);
+  }
+
+  private async ensureTokenValid(): Promise<void> {
+    if (Date.now() >= this.tokenExpiresAt) {
+      console.log('Token expired, refreshing...');
+      await this.fetchToken();
     }
   }
 
@@ -147,6 +181,7 @@ export class QQOfficialClient {
   }
 
   async sendMessage(channelId: string, message: string, msgId?: string): Promise<void> {
+    await this.ensureTokenValid();
     const response = await fetch(
       `https://api.sgroup.qq.com/v2/channels/${channelId}/messages`,
       {
@@ -169,6 +204,7 @@ export class QQOfficialClient {
   }
 
   async sendPrivateMessage(userId: string, message: string): Promise<void> {
+    await this.ensureTokenValid();
     const response = await fetch(
       `https://api.sgroup.qq.com/v2/users/${userId}/messages`,
       {

@@ -12,7 +12,22 @@ export async function startHttpServer(port: number): Promise<void> {
     res.end('Not Found');
   });
   
-  server.listen(port, () => {
-    console.log(`HTTP server running on port ${port}`);
+  return new Promise((resolve, reject) => {
+    server.on('error', (err: NodeJS.ErrnoException) => {
+      if (err.code === 'EADDRINUSE') {
+        console.error(`Port ${port} is already in use. Trying ${port + 1}...`);
+        server.listen(port + 1, () => {
+          console.log(`HTTP server running on port ${port + 1}`);
+          resolve();
+        });
+      } else {
+        reject(err);
+      }
+    });
+    
+    server.listen(port, () => {
+      console.log(`HTTP server running on port ${port}`);
+      resolve();
+    });
   });
 }

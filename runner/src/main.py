@@ -1,6 +1,8 @@
 #!/usr/bin/env python
 """ClawChat Runner 启动入口"""
 import asyncio
+import signal
+import sys
 from src.config import load_config
 from src.llm import LLMClient
 from src.agent import AgentRunner
@@ -39,4 +41,8 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        print("\nShutting down gracefully...")
+        sys.exit(0)

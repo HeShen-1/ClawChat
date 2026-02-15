@@ -2,12 +2,14 @@ import asyncio
 import json
 from typing import Any
 
+
 class RunnerServer:
     def __init__(self, host: str, port: int, runner):
         self.host = host
         self.port = port
         self.runner = runner
         self.clients = set()
+        self._server = None
     
     async def start(self):
         server = await asyncio.start_server(
@@ -15,6 +17,7 @@ class RunnerServer:
             self.host,
             self.port
         )
+        self._server = server
         
         async with server:
             await server.serve_forever()
@@ -33,11 +36,15 @@ class RunnerServer:
                 
                 message = json.loads(data.decode())
                 await self._handle_message(message, writer)
+        except asyncio.CancelledError:
+            print(f"Client disconnected: {addr}")
+            raise
         except Exception as e:
             print(f"Error: {e}")
         finally:
             self.clients.discard(writer)
             writer.close()
+            await writer.wait_closed()
     
     async def _handle_message(self, message: dict, writer):
         method = message.get("method")

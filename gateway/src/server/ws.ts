@@ -7,14 +7,37 @@ interface Client {
 
 const clients = new Map<string, Client>();
 
-export async function startWsServer(port: number): Promise<void> {
-  const wss = new WebSocketServer({ port, host: '0.0.0.0' });
+function startWss(port: number, host: string = '0.0.0.0'): WebSocketServer {
+  return new WebSocketServer({ port, host });
+}
+
+export async function startWsServer(port: number): Promise<number> {
+  let actualPort = port;
+  let wss: WebSocketServer | null = null;
+  
+  while (actualPort < port + 10) {
+    try {
+      wss = startWss(actualPort);
+      break;
+    } catch (err: any) {
+      if (err.code === 'EADDRINUSE') {
+        console.log(`Port ${actualPort} in use, trying ${actualPort + 1}...`);
+        actualPort++;
+      } else {
+        throw err;
+      }
+    }
+  }
+  
+  if (!wss) {
+    throw new Error(`Could not find available port in range ${port}-${port + 9}`);
+  }
   
   wss.on('connection', (ws, req) => {
     const clientId = `client_${Date.now()}`;
     clients.set(clientId, { ws, id: clientId });
     
-    console.log(`NapCat connected: ${req.socket.remoteAddress}`);
+    console.log(`Client connected: ${req.socket.remoteAddress}`);
     
     ws.on('message', (data) => {
       try {
@@ -30,7 +53,8 @@ export async function startWsServer(port: number): Promise<void> {
     });
   });
   
-  console.log(`WebSocket server running on port ${port}`);
+  console.log(`WebSocket server running on port ${actualPort}`);
+  return actualPort;
 }
 
 export function sendToClient(clientId: string, data: unknown): void {

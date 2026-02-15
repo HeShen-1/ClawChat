@@ -8,9 +8,10 @@ runner:
   port: 18790
 
 channels:
-  qq:
+  qq-official:
     enabled: true
-    # 使用反向 WebSocket，NapCat 会主动连接到 Gateway
+    appId: "102857500"
+    appSecret: "naOC1rhYPH92vpjeaWTQOMLKKKLNPSVZ"
     trigger:
       group:
         at: true
