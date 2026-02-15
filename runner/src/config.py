@@ -4,12 +4,34 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+API_KEY_MAP = {
+    "openai": "OPENAI_API_KEY",
+    "anthropic": "ANTHROPIC_API_KEY",
+    "zhipu": "ZHIPU_API_KEY",
+    "qwen": "QWEN_API_KEY",
+    "kimi": "KIMI_API_KEY",
+    "deepseek": "DEEPSEEK_API_KEY",
+    "volcengine": "VOLCENGINE_API_KEY",
+    "modelscope": "MODELSCOPE_API_KEY",
+    "openrouter": "OPENROUTER_API_KEY",
+    "google": "GOOGLE_API_KEY",
+}
+
 def load_config() -> dict:
+    provider = os.getenv("LLM_PROVIDER", "openai")
+    api_key_env = API_KEY_MAP.get(provider, "OPENAI_API_KEY")
+    api_key = os.getenv(api_key_env, "")
+    
+    extra_config = {}
+    if provider == "volcengine":
+        extra_config["endpoint"] = os.getenv("VOLCENGINE_ENDPOINT", "https://ark.cn-beijing.volces.com/api/v3/chat/completions")
+    
     return {
         "llm": {
-            "provider": os.getenv("LLM_PROVIDER", "openai"),
+            "provider": provider,
             "model": os.getenv("LLM_MODEL", "gpt-4"),
-            "api_key": os.getenv("OPENAI_API_KEY", os.getenv("ANTHROPIC_API_KEY", "")),
+            "api_key": api_key,
+            **extra_config,
         },
         "runner": {
             "host": "127.0.0.1",
