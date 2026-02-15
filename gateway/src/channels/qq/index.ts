@@ -3,7 +3,7 @@ import { UnifiedMessage } from './types.js';
 import { v4 as uuidv4 } from 'uuid';
 
 export interface QQChannelConfig {
-  wsEndpoint: string;
+  wsEndpoint?: string;
   trigger: {
     group: { at: boolean; keyword: string[] };
     private: { enabled: boolean };
@@ -21,7 +21,9 @@ export class QQChannel {
   }
 
   async connect(): Promise<void> {
-    await this.client.connect();
+    if (this.config.wsEndpoint) {
+      await this.client.connect();
+    }
     this.client.onMessage((msg) => {
       const unified = this.normalize(msg);
       if (this.shouldRespond(unified) && this.messageHandler) {

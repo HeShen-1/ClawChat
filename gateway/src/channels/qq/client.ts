@@ -13,30 +13,48 @@ export interface OneBotMessage {
 }
 
 export interface QQConfig {
-  wsEndpoint: string;
+  wsEndpoint?: string;
 }
 
 export class QQClient {
   private ws: WebSocket | null = null;
   private config: QQConfig;
   private messageHandler: ((msg: OneBotMessage) => void) | null = null;
+  private selfId: number = 0;
+  private connected: boolean = false;
 
   constructor(config: QQConfig) {
     this.config = config;
   }
 
+  getSelfId(): number {
+    return this.selfId;
+  }
+
   async connect(): Promise<void> {
+    if (!this.config.wsEndpoint) {
+      this.connected = true;
+      return;
+    }
+    
     return new Promise((resolve, reject) => {
       this.ws = new WebSocket(this.config.wsEndpoint);
       
       this.ws.on('open', () => {
         console.log('QQ client connected');
+        this.connected = true;
         resolve();
       });
       
       this.ws.on('message', (data) => {
         try {
           const msg = JSON.parse(data.toString()) as OneBotMessage;
+          
+          if (msg.post_type === 'meta_event' && msg.meta_event_type === 'lifecycle') {
+            this.selfId = msg.self_id || 0;
+            console.log(`Robot QQ ID: ${this.selfId}`);
+          }
+          
           if (msg.post_type === 'message' && this.messageHandler) {
             this.messageHandler(msg);
           }
@@ -62,7 +80,9 @@ export class QQClient {
   }
 
   private async send(action: string, params: Record<string, unknown>): Promise<void> {
-    if (!this.ws) throw new Error('Not connected');
+    if (!this.connected || !this.ws) {
+      throw new Error('Not connected to QQ');
+    }
     
     const payload = { action, params, echo: Date.now().toString() };
     this.ws.send(JSON.stringify(payload));

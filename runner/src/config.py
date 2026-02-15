@@ -17,6 +17,18 @@ API_KEY_MAP = {
     "google": "GOOGLE_API_KEY",
 }
 
+PROVIDER_ENDPOINTS = {
+    "openai": "https://api.openai.com/v1/chat/completions",
+    "anthropic": "https://api.anthropic.com/v1/messages",
+    "modelscope": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions",
+    "qwen": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions",
+    "zhipu": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+    "kimi": "https://api.moonshot.cn/v1/chat/completions",
+    "deepseek": "https://api.deepseek.com/v1/chat/completions",
+    "volcengine": "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
+    "openrouter": "https://openrouter.ai/api/v1/chat/completions",
+}
+
 def load_config() -> dict:
     provider = os.getenv("LLM_PROVIDER", "openai")
     api_key_env = API_KEY_MAP.get(provider, "OPENAI_API_KEY")
@@ -25,6 +37,8 @@ def load_config() -> dict:
     extra_config = {}
     if provider == "volcengine":
         extra_config["endpoint"] = os.getenv("VOLCENGINE_ENDPOINT", "https://ark.cn-beijing.volces.com/api/v3/chat/completions")
+    elif provider in PROVIDER_ENDPOINTS:
+        extra_config["endpoint"] = PROVIDER_ENDPOINTS[provider]
     
     return {
         "llm": {

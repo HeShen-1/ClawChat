@@ -8,11 +8,13 @@ interface Client {
 const clients = new Map<string, Client>();
 
 export async function startWsServer(port: number): Promise<void> {
-  const wss = new WebSocketServer({ port, host: '127.0.0.1' });
+  const wss = new WebSocketServer({ port, host: '0.0.0.0' });
   
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
     const clientId = `client_${Date.now()}`;
     clients.set(clientId, { ws, id: clientId });
+    
+    console.log(`NapCat connected: ${req.socket.remoteAddress}`);
     
     ws.on('message', (data) => {
       try {

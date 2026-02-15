@@ -10,7 +10,7 @@ runner:
 channels:
   qq:
     enabled: true
-    wsEndpoint: "ws://127.0.0.1:5700"
+    # 使用反向 WebSocket，NapCat 会主动连接到 Gateway
     trigger:
       group:
         at: true
