@@ -5,7 +5,7 @@ gateway:
 
 runner:
   host: "127.0.0.1"
-  port: 18789
+  port: 18790
 
 channels:
   qq:
@@ -17,11 +17,6 @@ channels:
         keyword: ["/"]
       private:
         enabled: true
-
-llm:
-  provider: "openai"
-  model: "gpt-4"
-  apiKey: "${OPENAI_API_KEY}"
 
 security:
   bash:
@@ -37,7 +32,7 @@ security:
       - "curl.*|sh"
   file:
     allowedPaths:
-      - "${workspace}/*"
+      - "~/.clawchat/workspace/*"
     maxFileSize: 10485760
   toolsTimeout: 30000
 

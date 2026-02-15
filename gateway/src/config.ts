@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import YAML from 'yaml';
+import 'dotenv/config';
 
 export interface GatewayConfig {
   host: string;
