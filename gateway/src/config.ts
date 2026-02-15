@@ -19,9 +19,10 @@ export interface QQTriggerConfig {
   private: { enabled: boolean };
 }
 
-export interface QQChannelConfig {
+export interface QQOfficialChannelConfig {
   enabled: boolean;
-  wsEndpoint: string;
+  appId: string;
+  appSecret: string;
   trigger: QQTriggerConfig;
 }
 
@@ -29,7 +30,7 @@ export interface Config {
   gateway: GatewayConfig;
   runner: RunnerConfig;
   channels: {
-    qq: QQChannelConfig;
+    'qq-official': QQOfficialChannelConfig;
   };
 }
 

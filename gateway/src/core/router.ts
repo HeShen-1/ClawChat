@@ -1,15 +1,20 @@
 import { RpcClient } from './rpc.js';
-import { QQChannel } from '../channels/qq/index.js';
+import { QQOfficialChannel } from '../channels/qq-official/index.js';
 import { loadConfig } from '../config.js';
 
 let rpcClient: RpcClient;
-let qqChannel: QQChannel;
+let qqChannel: QQOfficialChannel;
 
 export async function initRouter(): Promise<void> {
   const config = loadConfig();
   
   rpcClient = new RpcClient(config.runner.host, config.runner.port);
-  qqChannel = new QQChannel(config.channels.qq);
+  
+  if (!config.channels['qq-official']?.enabled) {
+    throw new Error('QQ Official channel is not enabled in config.yaml');
+  }
+  
+  qqChannel = new QQOfficialChannel(config.channels['qq-official']);
   
   qqChannel.onMessage(async (msg) => {
     await handleMessage(msg);
