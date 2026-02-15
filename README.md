@@ -4,7 +4,7 @@
 
 ## 功能特性
 
-- QQ 群聊/私聊消息接入
+- QQ 官方机器人 / NapCat 群聊/私聊消息接入
 - AI 对话能力（全功能工具调用）
 - 安全可控的工具执行（文件读写，Bash 命令）
 - 基础记忆系统
@@ -16,7 +16,7 @@
 
 - Node.js 18+
 - Python 3.11+
-- NapCat (QQ 机器人框架)
+- QQ 官方机器人 或 NapCat (QQ 机器人框架)
 
 ### 2. 安装依赖
 
@@ -125,9 +125,46 @@ LLM_MODEL=gemini-pro
 
 ### 5. 配置 QQ 机器人
 
+#### 方式一：QQ 官方机器人（推荐）
+
+1. 在 [QQ 开放平台](https://q.qq.com/) 创建机器人
+2. 获取 `AppID` 和 `AppSecret`
+3. 在 `config.yaml` 中配置：
+
+```yaml
+channels:
+  qq:
+    enabled: false
+  qq-official:
+    enabled: true
+    appId: "你的AppID"
+    appSecret: "你的AppSecret"
+    trigger:
+      group:
+        at: true
+        keyword: ["/"]
+      private:
+        enabled: true
+```
+
+4. 添加机器人到沙箱群测试
+
+#### 方式二：NapCat
+
 1. 下载并配置 [NapCat](https://github.com/NapNeko/NapCatQQ)
 2. 启动 NapCat 并获取 WebSocket 地址（默认 `ws://127.0.0.1:5700`）
-3. 修改 `config.yaml` 中的 `wsEndpoint`
+3. 在 `config.yaml` 中配置：
+
+```yaml
+channels:
+  qq:
+    enabled: true
+    wsEndpoint: "ws://127.0.0.1:5700"
+  qq-official:
+    enabled: false
+```
+
+4. 配置 NapCat 反向 WebSocket 连接到 Gateway (端口 18789)
 
 ### 6. 启动
 
@@ -141,17 +178,7 @@ cd runner
 python -m src.main
 ```
 
-### 7. 配置 NapCat 反向 WebSocket
-
-1. 访问 NapCat WebUI: `http://127.0.0.1:6099/webui?token=你的token`
-2. 进入 **设置** → **OneBot** → **反向 WebSocket**
-3. 添加新连接:
-   - 名称: `ClawChat`
-   - 地址: `ws://127.0.0.1:18789`
-   - Token: (可留空)
-4. 保存并重启 NapCat
-
-### 8. 测试
+### 7. 测试
 
 在 QQ 中发送消息测试：
 
@@ -199,14 +226,18 @@ clawchat/
 
 ### config.yaml
 
-| 配置项                            | 说明                   | 默认值              |
-| --------------------------------- | ---------------------- | ------------------- |
-| gateway.port                      | Gateway WebSocket 端口 | 18789               |
-| gateway.httpPort                  | HTTP API 端口          | 18793               |
-| runner.port                       | Runner 端口            | 18790               |
-| channels.qq.wsEndpoint            | NapCat WebSocket 地址  | ws://127.0.0.1:5700 |
-| channels.qq.trigger.group.at      | 群聊是否需要 @         | true                |
-| channels.qq.trigger.group.keyword | 触发关键词             | ["/"]               |
+| 配置项                            | 说明                      | 默认值              |
+| --------------------------------- | ------------------------- | ------------------- |
+| gateway.port                      | Gateway WebSocket 端口    | 18789              |
+| gateway.httpPort                  | HTTP API 端口             | 18793              |
+| runner.port                       | Runner 端口               | 18790              |
+| channels.qq.enabled               | NapCat 启用              | true               |
+| channels.qq.wsEndpoint            | NapCat WebSocket 地址     | ws://127.0.0.1:5700 |
+| channels.qq-official.enabled      | QQ 官方机器人启用        | false              |
+| channels.qq-official.appId        | QQ 官方机器人 AppID      | -                  |
+| channels.qq-official.appSecret     | QQ 官方机器人 AppSecret  | -                  |
+| channels.qq-official.trigger.group.at      | 群聊是否需要 @  | true               |
+| channels.qq-official.trigger.group.keyword  | 触发关键词      | ["/"]              |
 
 ## 安全配置
 
