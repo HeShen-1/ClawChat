@@ -4,6 +4,10 @@ export class RpcClient {
   private ws: WebSocket | null = null;
   private host: string;
   private port: number;
+  private reconnectAttempts: number = 0;
+  private maxReconnectAttempts: number = 10;
+  private reconnectDelay: number = 1000;
+  private isConnected: boolean = false;
 
   constructor(host: string, port: number) {
     this.host = host;
@@ -12,15 +16,55 @@ export class RpcClient {
 
   async connect(): Promise<void> {
     return new Promise((resolve, reject) => {
-      this.ws = new WebSocket(`ws://${this.host}:${this.port}`);
-      
-      this.ws.on('open', resolve);
-      this.ws.on('error', reject);
+      this.doConnect(resolve, reject);
     });
   }
 
+  private doConnect(resolve: () => void, reject: (error: Error) => void): void {
+    this.ws = new WebSocket(`ws://${this.host}:${this.port}`);
+    
+    this.ws.on('open', () => {
+      this.isConnected = true;
+      this.reconnectAttempts = 0;
+      console.log(`[RpcClient] Connected to Runner at ${this.host}:${this.port}`);
+      resolve();
+    });
+    
+    this.ws.on('error', (error) => {
+      this.isConnected = false;
+      if (this.reconnectAttempts < this.maxReconnectAttempts) {
+        this.reconnectAttempts++;
+        const delay = this.reconnectDelay * Math.pow(2, this.reconnectAttempts - 1);
+        console.log(`[RpcClient] Connection failed, retrying in ${delay}ms (attempt ${this.reconnectAttempts}/${this.maxReconnectAttempts})`);
+        setTimeout(() => this.doConnect(resolve, reject), delay);
+      } else {
+        reject(new Error(`Failed to connect after ${this.maxReconnectAttempts} attempts: ${error.message}`));
+      }
+    });
+    
+    this.ws.on('close', () => {
+      this.isConnected = false;
+      console.log('[RpcClient] Connection closed, attempting to reconnect...');
+      this.scheduleReconnect();
+    });
+  }
+
+  private scheduleReconnect(): void {
+    if (this.reconnectAttempts < this.maxReconnectAttempts) {
+      this.reconnectAttempts++;
+      const delay = this.reconnectDelay * Math.pow(2, this.reconnectAttempts - 1);
+      setTimeout(() => {
+        this.connect().catch(err => {
+          console.error('[RpcClient] Reconnect failed:', err.message);
+        });
+      }, delay);
+    }
+  }
+
   async sendMessage(content: string, context: string[], chatId?: string): Promise<string> {
-    if (!this.ws) throw new Error('Not connected');
+    if (!this.ws || !this.isConnected) {
+      throw new Error('Not connected to Runner');
+    }
 
     return new Promise((resolve, reject) => {
       const request = {

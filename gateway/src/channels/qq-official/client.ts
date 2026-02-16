@@ -313,4 +313,254 @@ export class QQOfficialClient {
     logInfo('QQBot', 'Private message sent', { msg_id: data.id });
     return data.id || null;
   }
+
+  async sendGroupImage(groupOpenid: string, imagePath: string, msgId?: string): Promise<string | null> {
+    await this.ensureTokenValid();
+    
+    const fileInfo = await this.uploadMedia(imagePath, groupOpenid, 'group');
+    if (!fileInfo) {
+      throw new Error('Failed to upload image');
+    }
+    
+    const body: any = {
+      msg_type: 7,
+      content: '',
+      media: {
+        file_info: fileInfo,
+      },
+    };
+    
+    if (msgId) body.msg_id = msgId;
+    
+    logInfo('QQBot', 'Sending group image', { group_openid: groupOpenid });
+    
+    const response = await fetch(
+      `https://api.sgroup.qq.com/v2/groups/${groupOpenid}/messages`,
+      {
+        method: 'POST',
+        headers: {
+          'Authorization': `QQBot ${this.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      }
+    );
+    
+    if (!response.ok) {
+      const error = await response.text();
+      logError('QQBot', 'Failed to send group image', { status: response.status, error });
+      throw new Error(`Failed to send group image: ${error}`);
+    }
+    
+    const data = await response.json();
+    logInfo('QQBot', 'Group image sent', { msg_id: data.id });
+    return data.id || null;
+  }
+
+  async sendPrivateImage(userId: string, imagePath: string, msgId?: string): Promise<string | null> {
+    await this.ensureTokenValid();
+    
+    const fileInfo = await this.uploadMedia(imagePath, userId, 'private');
+    if (!fileInfo) {
+      throw new Error('Failed to upload image');
+    }
+    
+    const body: any = {
+      msg_type: 7,
+      content: '',
+      media: {
+        file_info: fileInfo,
+      },
+    };
+    
+    if (msgId) body.msg_id = msgId;
+    
+    logInfo('QQBot', 'Sending private image', { user_id: userId });
+    
+    const response = await fetch(
+      `https://api.sgroup.qq.com/v2/users/${userId}/messages`,
+      {
+        method: 'POST',
+        headers: {
+          'Authorization': `QQBot ${this.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      }
+    );
+    
+    if (!response.ok) {
+      const error = await response.text();
+      logError('QQBot', 'Failed to send private image', { status: response.status, error });
+      throw new Error(`Failed to send private image: ${error}`);
+    }
+    
+    const data = await response.json();
+    logInfo('QQBot', 'Private image sent', { msg_id: data.id });
+    return data.id || null;
+  }
+
+  async sendGroupFile(groupOpenid: string, filePath: string, msgId?: string): Promise<string | null> {
+    await this.ensureTokenValid();
+    
+    const fileInfo = await this.uploadMedia(filePath, groupOpenid, 'group');
+    if (!fileInfo) {
+      throw new Error('Failed to upload file');
+    }
+    
+    const body: any = {
+      msg_type: 7,
+      content: '',
+      media: {
+        file_info: fileInfo,
+      },
+    };
+    
+    if (msgId) body.msg_id = msgId;
+    
+    logInfo('QQBot', 'Sending group file', { group_openid: groupOpenid });
+    
+    const response = await fetch(
+      `https://api.sgroup.qq.com/v2/groups/${groupOpenid}/messages`,
+      {
+        method: 'POST',
+        headers: {
+          'Authorization': `QQBot ${this.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      }
+    );
+    
+    if (!response.ok) {
+      const error = await response.text();
+      logError('QQBot', 'Failed to send group file', { status: response.status, error });
+      throw new Error(`Failed to send group file: ${error}`);
+    }
+    
+    const data = await response.json();
+    logInfo('QQBot', 'Group file sent', { msg_id: data.id });
+    return data.id || null;
+  }
+
+  async sendPrivateFile(userId: string, filePath: string, msgId?: string): Promise<string | null> {
+    await this.ensureTokenValid();
+    
+    const fileInfo = await this.uploadMedia(filePath, userId, 'private');
+    if (!fileInfo) {
+      throw new Error('Failed to upload file');
+    }
+    
+    const body: any = {
+      msg_type: 7,
+      content: '',
+      media: {
+        file_info: fileInfo,
+      },
+    };
+    
+    if (msgId) body.msg_id = msgId;
+    
+    logInfo('QQBot', 'Sending private file', { user_id: userId });
+    
+    const response = await fetch(
+      `https://api.sgroup.qq.com/v2/users/${userId}/messages`,
+      {
+        method: 'POST',
+        headers: {
+          'Authorization': `QQBot ${this.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      }
+    );
+    
+    if (!response.ok) {
+      const error = await response.text();
+      logError('QQBot', 'Failed to send private file', { status: response.status, error });
+      throw new Error(`Failed to send private file: ${error}`);
+    }
+    
+    const data = await response.json();
+    logInfo('QQBot', 'Private file sent', { msg_id: data.id });
+    return data.id || null;
+  }
+
+  private async uploadMedia(filePath: string, targetId: string, targetType: 'group' | 'private'): Promise<string | null> {
+    const fs = await import('fs');
+    const path = await import('path');
+    
+    if (!fs.existsSync(filePath)) {
+      logError('QQBot', 'File not found', { file_path: filePath });
+      return null;
+    }
+    
+    const fileData = fs.readFileSync(filePath);
+    const fileName = path.basename(filePath);
+    const ext = path.extname(filePath).toLowerCase().slice(1);
+    
+    let fileType = 1;
+    if (['png', 'jpg', 'jpeg', 'gif', 'bmp'].includes(ext)) {
+      fileType = 1;
+    } else {
+      fileType = 2;
+    }
+    
+    const url = targetType === 'group'
+      ? `https://api.sgroup.qq.com/v2/groups/${targetId}/files`
+      : `https://api.sgroup.qq.com/v2/users/${targetId}/files`;
+    
+    const boundary = `----ClawChatBoundary${Date.now()}`;
+    const fileMimeType = this._getMimeType(ext);
+    
+    const payload: Buffer[] = [];
+    
+    payload.push(Buffer.from(`--${boundary}\r\n`));
+    payload.push(Buffer.from(`Content-Disposition: form-data; name="file"; filename="${fileName}"\r\n`));
+    payload.push(Buffer.from(`Content-Type: ${fileMimeType}\r\n\r\n`));
+    payload.push(fileData);
+    payload.push(Buffer.from(`\r\n--${boundary}\r\n`));
+    payload.push(Buffer.from(`Content-Disposition: form-data; name="file_type"\r\n\r\n`));
+    payload.push(Buffer.from(String(fileType)));
+    payload.push(Buffer.from(`\r\n--${boundary}--\r\n`));
+    
+    const body = Buffer.concat(payload);
+    
+    logInfo('QQBot', 'Uploading media', { file_name: fileName, file_type: fileType, target_type: targetType, size: fileData.length });
+    
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Authorization': `QQBot ${this.token}`,
+        'Content-Type': `multipart/form-data; boundary=${boundary}`,
+      },
+      body: body,
+    });
+    
+    if (!response.ok) {
+      const error = await response.text();
+      logError('QQBot', 'Failed to upload media', { status: response.status, error });
+      return null;
+    }
+    
+    const data = await response.json();
+    logInfo('QQBot', 'Media uploaded', { file_info: data.file_info });
+    return data.file_info || null;
+  }
+  
+  private _getMimeType(ext: string): string {
+    const mimeTypes: Record<string, string> = {
+      'png': 'image/png',
+      'jpg': 'image/jpeg',
+      'jpeg': 'image/jpeg',
+      'gif': 'image/gif',
+      'bmp': 'image/bmp',
+      'webp': 'image/webp',
+      'pdf': 'application/pdf',
+      'zip': 'application/zip',
+      'gz': 'application/gzip',
+      'tar': 'application/x-tar',
+    };
+    return mimeTypes[ext] || 'application/octet-stream';
+  }
 }

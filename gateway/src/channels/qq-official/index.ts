@@ -29,9 +29,6 @@ const HELP_TEXT = `可用指令列表：
 /上网 - 搜索附近网吧
 /吃饭 - 搜索附近餐厅
 /娱乐 - 搜索附近娱乐场所
-/电影 - 搜索附近电影院
-/排片 数字 - 查看影院排片表
-/热映 - 查看正在热映的电影
 /洗脚 - 搜索附近洗浴按摩场所
 
 提示：私聊可直接发送消息，群聊需要@机器人或使用/开头的指令`;
@@ -69,6 +66,22 @@ export class QQOfficialChannel {
       return await this.client.sendPrivateMessage(targetId, content, msgId);
     } else {
       return await this.client.sendGroupMessage(targetId, content, msgId);
+    }
+  }
+
+  async sendFile(targetId: string, targetType: 'private' | 'group', filePath: string, msgId?: string, eventId?: string): Promise<string | null> {
+    if (targetType === 'private') {
+      return await this.client.sendPrivateFile(targetId, filePath, msgId);
+    } else {
+      return await this.client.sendGroupFile(targetId, filePath, msgId);
+    }
+  }
+
+  async sendImage(targetId: string, targetType: 'private' | 'group', imagePath: string, msgId?: string, eventId?: string): Promise<string | null> {
+    if (targetType === 'private') {
+      return await this.client.sendPrivateImage(targetId, imagePath, msgId);
+    } else {
+      return await this.client.sendGroupImage(targetId, imagePath, msgId);
     }
   }
 
