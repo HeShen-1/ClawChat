@@ -42,54 +42,60 @@ def load_yaml_config() -> dict:
 
 
 def load_config() -> dict:
+    yaml_config = load_yaml_config()
+    
     provider = os.getenv("LLM_PROVIDER", "openai")
+    model = os.getenv("LLM_MODEL", "gpt-4o-mini")
     api_key_env = API_KEY_MAP.get(provider, "OPENAI_API_KEY")
     api_key = os.getenv(api_key_env, "")
-
-    extra_config = {}
-    if provider == "volcengine":
-        extra_config["endpoint"] = os.getenv("VOLCENGINE_ENDPOINT", "https://ark.cn-beijing.volces.com/api/v3/chat/completions")
-    elif provider in PROVIDER_ENDPOINTS:
-        extra_config["endpoint"] = PROVIDER_ENDPOINTS[provider]
-
-    yaml_config = load_yaml_config()
-
-    # 高德地图配置：环境变量优先于 YAML 配置
+    
+    base_url = yaml_config.get("llm", {}).get("base_url", "")
+    if not base_url and provider in PROVIDER_ENDPOINTS:
+        base_url = PROVIDER_ENDPOINTS[provider]
+    
     amap_config = yaml_config.get("services", {}).get("amap", {})
-
-    # 优先从环境变量读取，如果不存在则使用 YAML 配置
     amap_enabled_str = os.getenv("AMAP_ENABLED")
     if amap_enabled_str is not None:
         amap_enabled = amap_enabled_str.lower() == "true"
     else:
         amap_enabled = amap_config.get("enabled", False)
-
     amap_api_key = os.getenv("AMAP_API_KEY") or amap_config.get("apiKey", "")
-
+    
+    memory_config = yaml_config.get("memory", {})
+    
+    skills_config = yaml_config.get("skills", {})
+    
+    security_config = yaml_config.get("security", {
+        "bash": {
+            "allowed": ["git", "npm", "node", "python", "pip"],
+            "forbidden": ["rm -rf /", "sudo", "curl.*|sh"],
+            "timeout": 30000,
+        },
+        "file": {
+            "workspace": str(Path.home() / ".clawchat" / "workspace"),
+        },
+    })
+    
     return {
         "llm": {
             "provider": provider,
-            "model": os.getenv("LLM_MODEL", "gpt-4"),
+            "model": model,
             "api_key": api_key,
-            **extra_config,
+            "base_url": base_url,
         },
-        "runner": {
+        "runner": yaml_config.get("runner", {
             "host": "127.0.0.1",
             "port": 18790,
-        },
-        "security": {
-            "bash": {
-                "allowed": ["git", "npm", "node", "python", "pip"],
-                "forbidden": ["rm -rf /", "sudo", "curl.*|sh"],
-                "timeout": 30000,
-            },
-            "file": {
-                "workspace": str(Path.home() / ".clawchat" / "workspace"),
-            },
-        },
-        "memory": {
-            "data_dir": str(Path.home() / ".clawchat"),
-        },
+        }),
+        "gateway": yaml_config.get("gateway", {
+            "host": "0.0.0.0",
+            "port": 18789,
+            "httpPort": 18793,
+        }),
+        "channels": yaml_config.get("channels", {}),
+        "security": security_config,
+        "memory": memory_config,
+        "skills": skills_config,
         "services": {
             "amap": {
                 "enabled": amap_enabled,

@@ -3,10 +3,11 @@
 import asyncio
 import signal
 import sys
+from pathlib import Path
 from src.config import load_config
-from src.llm import LLMClient
+from src.llm import create_gateway
 from src.agent import AgentRunner
-from src.tools import ToolRegistry
+from src.tools import create_default_registry
 from src.server.ws import RunnerServer
 from src.services.amap import AmapClient
 from src.utils import log_info, log_error
@@ -14,6 +15,7 @@ from src.utils import log_info, log_error
 
 async def main():
     config = load_config()
+    
     llm_config = config["llm"]
     
     log_info("Runner", "Initializing", {
@@ -21,36 +23,51 @@ async def main():
         "model": llm_config['model']
     })
     
-    llm = LLMClient(
-        provider=llm_config["provider"],
-        model=llm_config["model"],
-        api_key=llm_config["api_key"],
-        extra_config={"endpoint": llm_config.get("endpoint")}
-    )
+    llm = create_gateway(llm_config)
     
-    amap_api_key = None
+    amap_config = config.get("services", {}).get("amap", {})
     amap_client = None
-    if config.get("services", {}).get("amap", {}).get("enabled"):
-        amap_api_key = config["services"]["amap"].get("api_key")
-        if amap_api_key:
-            amap_client = AmapClient(amap_api_key)
-            log_info("Runner", "Amap service enabled")
+    if amap_config.get("enabled") and amap_config.get("api_key"):
+        amap_client = AmapClient(amap_config["api_key"])
+        log_info("Runner", "Amap service enabled")
     
-    tools = ToolRegistry(config["security"]["file"], amap_api_key=amap_api_key)
+    tools = create_default_registry(config)
     
-    runner = AgentRunner(llm=llm, tools=tools)
+    memory_config = config.get("memory", {})
+    memory_config["openai_api_key"] = llm_config.get("api_key")
+    
+    skills_config = config.get("skills", {})
+    skills_config["llm_gateway"] = llm
+    
+    runner_config = {
+        "llm": llm_config,
+        "memory": memory_config,
+        "skills": skills_config,
+        "security": config.get("security", {})
+    }
+    
+    runner = AgentRunner(
+        llm=llm,
+        tools=tools,
+        config=runner_config
+    )
     
     if amap_client:
         runner.set_amap_client(amap_client)
     
-    runner_config = config["runner"]
+    log_info("Runner", "Memory config", {
+        "embedding_provider": memory_config.get("embedding_provider", "openai"),
+        "embedding_model": memory_config.get("embedding_model", "text-embedding-3-small")
+    })
+    
+    server_config = config["runner"]
     server = RunnerServer(
-        host=runner_config["host"],
-        port=runner_config["port"],
+        host=server_config["host"],
+        port=server_config["port"],
         runner=runner
     )
     
-    log_info("Runner", "Server starting", {"host": runner_config['host'], "port": runner_config['port']})
+    log_info("Runner", "Server starting", {"host": server_config['host'], "port": server_config['port']})
     await server.start()
 
 

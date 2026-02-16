@@ -1,38 +1,84 @@
 import asyncio
 import re
 from typing import Any
+from .base import BaseTool
+from .schema import ToolSchema, ToolResult, ToolParameter, ToolCategory
 
-class BashTool:
+
+class BashTool(BaseTool):
     def __init__(self, allowed: list[str], forbidden: list[str], timeout: int):
         self.allowed = allowed
         self.forbidden = forbidden
         self.timeout = timeout / 1000
     
-    async def execute(self, command: str) -> dict[str, Any]:
+    @property
+    def schema(self) -> ToolSchema:
+        return ToolSchema(
+            name="bash",
+            description="执行 Bash 命令",
+            parameters=[
+                ToolParameter(
+                    name="command",
+                    type="string",
+                    description="要执行的命令"
+                )
+            ],
+            category=ToolCategory.SYSTEM,
+            dangerous=True,
+            requires_confirmation=True
+        )
+    
+    async def execute(self, command: str) -> ToolResult:
         if not self._is_allowed(command):
-            return {"success": False, "error": "Command not allowed"}
+            return ToolResult(
+                success=False,
+                output="",
+                error="Command not allowed"
+            )
         
         try:
-            result = await asyncio.wait_for(
-                asyncio.create_subprocess_shell(
-                    command,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE
-                ),
+            process = await asyncio.create_subprocess_shell(
+                command,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE
+            )
+            
+            stdout, stderr = await asyncio.wait_for(
+                process.communicate(),
                 timeout=self.timeout
             )
             
-            stdout, stderr = await result.communicate()
-            return {
-                "success": True,
-                "stdout": stdout.decode("utf-8", errors="replace"),
-                "stderr": stderr.decode("utf-8", errors="replace"),
-                "returncode": result.returncode
-            }
+            output = stdout.decode("utf-8", errors="replace")
+            error_output = stderr.decode("utf-8", errors="replace")
+            
+            if process.returncode != 0:
+                return ToolResult(
+                    success=False,
+                    output=output,
+                    error=error_output or f"Exit code: {process.returncode}",
+                    data={"returncode": process.returncode}
+                )
+            
+            return ToolResult(
+                success=True,
+                output=output,
+                data={
+                    "returncode": process.returncode,
+                    "stderr": error_output
+                }
+            )
         except asyncio.TimeoutError:
-            return {"success": False, "error": "Command timeout"}
+            return ToolResult(
+                success=False,
+                output="",
+                error=f"Command timeout ({self.timeout}s)"
+            )
         except Exception as e:
-            return {"success": False, "error": str(e)}
+            return ToolResult(
+                success=False,
+                output="",
+                error=str(e)
+            )
     
     def _is_allowed(self, command: str) -> bool:
         for pattern in self.forbidden:
@@ -48,3 +94,6 @@ class BashTool:
             return False
         
         return True
+
+
+__all__ = ["BashTool"]
