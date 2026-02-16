@@ -1,9 +1,12 @@
 import os
 from pathlib import Path
 from dotenv import load_dotenv
+import yaml
 
 env_path = Path(__file__).parent.parent.parent / ".env"
 load_dotenv(env_path)
+
+config_path = Path(__file__).parent.parent.parent / "config.yaml"
 
 API_KEY_MAP = {
     "openai": "OPENAI_API_KEY",
@@ -30,6 +33,12 @@ PROVIDER_ENDPOINTS = {
     "openrouter": "https://openrouter.ai/api/v1/chat/completions",
 }
 
+def load_yaml_config() -> dict:
+    if config_path.exists():
+        with open(config_path, 'r', encoding='utf-8') as f:
+            return yaml.safe_load(f) or {}
+    return {}
+
 def load_config() -> dict:
     provider = os.getenv("LLM_PROVIDER", "openai")
     api_key_env = API_KEY_MAP.get(provider, "OPENAI_API_KEY")
@@ -40,6 +49,17 @@ def load_config() -> dict:
         extra_config["endpoint"] = os.getenv("VOLCENGINE_ENDPOINT", "https://ark.cn-beijing.volces.com/api/v3/chat/completions")
     elif provider in PROVIDER_ENDPOINTS:
         extra_config["endpoint"] = PROVIDER_ENDPOINTS[provider]
+    
+    yaml_config = load_yaml_config()
+    
+    amap_config = yaml_config.get("services", {}).get("amap", {})
+    amap_enabled = amap_config.get("enabled", False)
+    amap_api_key = amap_config.get("apiKey", "")
+    
+    if os.getenv("AMAP_ENABLED"):
+        amap_enabled = os.getenv("AMAP_ENABLED", "false").lower() == "true"
+    if os.getenv("AMAP_API_KEY"):
+        amap_api_key = os.getenv("AMAP_API_KEY", "")
     
     return {
         "llm": {
@@ -64,5 +84,11 @@ def load_config() -> dict:
         },
         "memory": {
             "data_dir": str(Path.home() / ".clawchat"),
+        },
+        "services": {
+            "amap": {
+                "enabled": amap_enabled,
+                "api_key": amap_api_key,
+            },
         },
     }

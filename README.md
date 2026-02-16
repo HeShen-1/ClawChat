@@ -9,6 +9,25 @@
 - 安全可控的工具执行（文件读写，Bash 命令）
 - 基础记忆系统
 - WebSocket + JSON-RPC 通信
+- 高德地图集成（POI搜索、路线规划）
+- 生活服务推荐（网吧、餐厅、娱乐、电影院、洗浴按摩）
+- 电影排片查询
+
+## 可用指令
+
+| 指令             | 功能                                      |
+| ---------------- | ----------------------------------------- |
+| `/帮助`          | 显示可用指令列表                          |
+| `/设置位置 地址` | 设置用户当前位置                          |
+| `/上网`          | 搜索附近网吧，含套餐信息                  |
+| `/吃饭`          | 搜索附近餐厅，含评价和推荐理由            |
+| `/娱乐`          | 搜索附近娱乐场所（KTV、棋牌室、健身房等） |
+| `/电影`          | 搜索附近电影院                            |
+| `/排片 数字`     | 查看指定影院今日排片                      |
+| `/热映`          | 查看正在热映的电影                        |
+| `/洗脚`          | 搜索附近洗浴按摩场所                      |
+
+**提示：** 私聊可直接发送消息，群聊需要 @机器人 或使用 `/` 开头的指令
 
 ## 快速开始
 
@@ -200,6 +219,11 @@ clawchat/
 │       ├── llm/      # LLM 客户端
 │       ├── memory/   # 记忆系统
 │       ├── tools/    # 工具系统
+│       ├── services/ # 外部服务集成
+│       │   ├── amap.py          # 高德地图API
+│       │   ├── internet_cafe.py # 网吧推荐
+│       │   ├── movie.py         # 电影服务
+│       │   └── spa.py           # 洗浴按摩推荐
 │       └── server/   # 服务器
 ├── config.yaml        # 配置文件
 └── .env              # 环境变量
@@ -226,18 +250,37 @@ clawchat/
 
 ### config.yaml
 
-| 配置项                            | 说明                      | 默认值              |
-| --------------------------------- | ------------------------- | ------------------- |
-| gateway.port                      | Gateway WebSocket 端口    | 18789              |
-| gateway.httpPort                  | HTTP API 端口             | 18793              |
-| runner.port                       | Runner 端口               | 18790              |
-| channels.qq.enabled               | NapCat 启用              | true               |
-| channels.qq.wsEndpoint            | NapCat WebSocket 地址     | ws://127.0.0.1:5700 |
-| channels.qq-official.enabled      | QQ 官方机器人启用        | false              |
-| channels.qq-official.appId        | QQ 官方机器人 AppID      | -                  |
-| channels.qq-official.appSecret     | QQ 官方机器人 AppSecret  | -                  |
-| channels.qq-official.trigger.group.at      | 群聊是否需要 @  | true               |
-| channels.qq-official.trigger.group.keyword  | 触发关键词      | ["/"]              |
+#### 基础配置
+
+| 配置项                                     | 说明                    | 默认值              |
+| ------------------------------------------ | ----------------------- | ------------------- |
+| gateway.port                               | Gateway WebSocket 端口  | 18789               |
+| gateway.httpPort                           | HTTP API 端口           | 18793               |
+| runner.port                                | Runner 端口             | 18790               |
+| channels.qq.enabled                        | NapCat 启用             | true                |
+| channels.qq.wsEndpoint                     | NapCat WebSocket 地址   | ws://127.0.0.1:5700 |
+| channels.qq-official.enabled               | QQ 官方机器人启用       | false               |
+| channels.qq-official.appId                 | QQ 官方机器人 AppID     | -                   |
+| channels.qq-official.appSecret             | QQ 官方机器人 AppSecret | -                   |
+| channels.qq-official.trigger.group.at      | 群聊是否需要 @          | true                |
+| channels.qq-official.trigger.group.keyword | 触发关键词              | ["/"]               |
+
+#### 高德地图配置（可选）
+
+如需使用生活服务功能（上网、吃饭、娱乐、电影、洗脚等），需配置高德地图 API：
+
+```yaml
+services:
+  amap:
+    enabled: true
+    apiKey: "你的高德地图API密钥"
+```
+
+获取方式：
+
+1. 访问 [高德开放平台](https://lbs.amap.com/)
+2. 注册账号并创建应用
+3. 获取 Web服务 类型的 API Key
 
 ## 安全配置
 

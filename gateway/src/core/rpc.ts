@@ -19,14 +19,14 @@ export class RpcClient {
     });
   }
 
-  async sendMessage(content: string, context: string[]): Promise<string> {
+  async sendMessage(content: string, context: string[], chatId?: string): Promise<string> {
     if (!this.ws) throw new Error('Not connected');
 
     return new Promise((resolve, reject) => {
       const request = {
         jsonrpc: '2.0',
         method: 'sendMessage',
-        params: { content, context },
+        params: { content, context, chat_id: chatId || 'default' },
         id: Date.now().toString()
       };
 

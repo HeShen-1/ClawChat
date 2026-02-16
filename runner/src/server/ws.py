@@ -1,6 +1,9 @@
 import asyncio
 import json
 from typing import Any
+import websockets
+from websockets.server import serve
+from ..utils import log_info, log_error, log_warn
 
 
 class RunnerServer:
@@ -12,55 +15,57 @@ class RunnerServer:
         self._server = None
     
     async def start(self):
-        server = await asyncio.start_server(
-            self._handle_client,
-            self.host,
-            self.port
-        )
-        self._server = server
-        
-        async with server:
-            await server.serve_forever()
+        log_info("Runner", "Server starting", {"host": self.host, "port": self.port})
+        async with serve(self._handle_client, self.host, self.port):
+            await asyncio.Future()
     
-    async def _handle_client(self, reader, writer):
-        addr = writer.get_extra_info('peername')
-        print(f"Client connected: {addr}")
+    async def _handle_client(self, websocket):
+        addr = websocket.remote_address
+        log_info("Runner", "Client connected", {"address": str(addr)})
         
-        self.clients.add(writer)
+        self.clients.add(websocket)
         
         try:
-            while True:
-                data = await reader.read(1024)
-                if not data:
-                    break
-                
-                message = json.loads(data.decode())
-                await self._handle_message(message, writer)
-        except asyncio.CancelledError:
-            print(f"Client disconnected: {addr}")
-            raise
+            async for data in websocket:
+                try:
+                    message = json.loads(data)
+                    await self._handle_message(message, websocket)
+                except json.JSONDecodeError as e:
+                    log_error("Runner", "JSON decode error", {"error": str(e)})
+                    await websocket.send(json.dumps({
+                        "jsonrpc": "2.0",
+                        "error": {"code": -32700, "message": "Parse error"},
+                        "id": None
+                    }))
+        except websockets.exceptions.ConnectionClosed:
+            log_info("Runner", "Client disconnected", {"address": str(addr)})
         except Exception as e:
-            print(f"Error: {e}")
+            log_error("Runner", "Connection error", {"error": str(e)})
         finally:
-            self.clients.discard(writer)
-            writer.close()
-            await writer.wait_closed()
+            self.clients.discard(websocket)
     
-    async def _handle_message(self, message: dict, writer):
+    async def _handle_message(self, message: dict, websocket):
         method = message.get("method")
         params = message.get("params", {})
+        msg_id = message.get("id")
+        
+        log_info("Runner", "Request received", {"method": method, "id": msg_id})
         
         if method == "sendMessage":
+            content = params.get("content", "")[:100]
+            log_info("Runner", "Processing message", {"content_preview": content + "..." if len(params.get("content", "")) > 100 else content})
+            
             result = await self.runner.run(
                 params.get("content", ""),
-                params.get("context", [])
+                params.get("context", []),
+                chat_id=params.get("chat_id", "default")
             )
             
             response = {
                 "jsonrpc": "2.0",
                 "result": {"content": result},
-                "id": message.get("id")
+                "id": msg_id
             }
             
-            writer.write((json.dumps(response) + "\n").encode())
-            await writer.drain()
+            log_info("Runner", "Response sent", {"id": msg_id, "result_length": len(result)})
+            await websocket.send(json.dumps(response))

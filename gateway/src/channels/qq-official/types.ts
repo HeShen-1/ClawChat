@@ -16,12 +16,16 @@ export interface GatewayEvent {
 
 export interface MessageEvent {
   id: string;
+  event_id?: string;
   channel_id?: string;
   guild_id?: string;
+  group_openid?: string;
   content: string;
   author: {
     id: string;
     username: string;
+    member_openid?: string;
+    user_openid?: string;
   };
   message_type: number;
   src_guild_id?: string;

@@ -1,5 +1,6 @@
 import WebSocket from 'ws';
 import { QQOfficialConfig, GatewayEvent, OpCode } from './types.js';
+import { logInfo, logError, logWarn, logDebug } from '../../utils/logger.js';
 
 export class QQOfficialClient {
   private ws: WebSocket | null = null;
@@ -15,7 +16,7 @@ export class QQOfficialClient {
 
   constructor(config: QQOfficialConfig) {
     this.config = config;
-    this.intents = (1 << 25) | (1 << 30);
+    this.intents = (1 << 25) | (1 << 26);
   }
 
   async connect(): Promise<void> {
@@ -40,7 +41,7 @@ export class QQOfficialClient {
       this.token = data.access_token;
       const expiresIn = data.expires_in || 3600;
       this.tokenExpiresAt = Date.now() + (expiresIn - 300) * 1000;
-      console.log('Token fetched successfully, expires in:', expiresIn, 'seconds');
+      logInfo('QQBot', 'Token fetched', { expires_in_seconds: expiresIn });
       
       this.scheduleTokenRefresh(expiresIn - 300);
     } else {
@@ -56,22 +57,22 @@ export class QQOfficialClient {
     const refreshMs = Math.max(secondsUntilRefresh * 1000, 60000);
     
     this.tokenRefreshTimer = setTimeout(async () => {
-      console.log('Token refresh: refreshing token...');
+      logInfo('QQBot', 'Token refresh: refreshing token');
       try {
         await this.fetchToken();
-        console.log('Token refreshed successfully');
+        logInfo('QQBot', 'Token refreshed successfully');
       } catch (error) {
-        console.error('Token refresh failed:', error);
+        logError('QQBot', 'Token refresh failed', { error: String(error) });
         setTimeout(() => this.scheduleTokenRefresh(60), 60000);
       }
     }, refreshMs);
     
-    console.log(`Token refresh scheduled in ${Math.round(refreshMs / 1000 / 60)} minutes`);
+    logInfo('QQBot', 'Token refresh scheduled', { minutes: Math.round(refreshMs / 1000 / 60) });
   }
 
   private async ensureTokenValid(): Promise<void> {
     if (Date.now() >= this.tokenExpiresAt) {
-      console.log('Token expired, refreshing...');
+      logWarn('QQBot', 'Token expired, refreshing');
       await this.fetchToken();
     }
   }
@@ -100,7 +101,7 @@ export class QQOfficialClient {
     });
 
     this.ws.on('open', () => {
-      console.log('QQ Official Bot WebSocket connected');
+      logInfo('QQBot', 'WebSocket connected');
     });
 
     this.ws.on('message', (data) => {
@@ -109,11 +110,11 @@ export class QQOfficialClient {
     });
 
     this.ws.on('error', (error) => {
-      console.error('WebSocket error:', error);
+      logError('QQBot', 'WebSocket error', { error: String(error) });
     });
 
     this.ws.on('close', () => {
-      console.log('WebSocket closed, reconnecting in 5 seconds...');
+      logWarn('QQBot', 'WebSocket closed, reconnecting in 5 seconds');
       if (this.heartbeatInterval) {
         clearInterval(this.heartbeatInterval);
       }
@@ -123,7 +124,7 @@ export class QQOfficialClient {
           const gatewayUrl = await this.fetchGatewayUrl();
           this.connectWebSocket(gatewayUrl);
         } catch (error) {
-          console.error('Reconnect failed:', error);
+          logError('QQBot', 'Reconnect failed', { error: String(error) });
         }
       }, 5000);
     });
@@ -132,31 +133,53 @@ export class QQOfficialClient {
   private handleEvent(event: GatewayEvent): void {
     switch (event.op) {
       case OpCode.Hello:
-        console.log('Received Hello, starting heartbeat');
+        logInfo('QQBot', 'Received Hello, starting heartbeat', { interval_ms: event.d.heartbeat_interval });
         this.startHeartbeat(event.d.heartbeat_interval);
+        this.sendIdentify();
         break;
       case OpCode.Dispatch:
         this.seq = event.s ?? null;
         if (event.t === 'READY' || event.t === 'RESUMED') {
           this.sessionId = event.d.session_id;
-          console.log(`Session ID: ${this.sessionId}`);
+          logInfo('QQBot', 'Session established', { session_id: this.sessionId, event_type: event.t });
         }
-        if (event.t === 'AT_MESSAGE' || event.t === 'C2C_MESSAGE_CREATE') {
+        if (event.t === 'GROUP_AT_MESSAGE_CREATE' || event.t === 'C2C_MESSAGE_CREATE' || 
+            event.t === 'DIRECT_MESSAGE_CREATE' || event.t === 'AT_MESSAGE_CREATE' ||
+            event.t === 'MESSAGE_CREATE') {
           if (this.messageHandler) {
+            logInfo('QQBot', 'Message received', { event_type: event.t, msg_id: event.d?.id });
             this.messageHandler(event.d);
           }
         }
         break;
       case OpCode.HeartbeatACK:
-        console.log('Heartbeat acknowledged');
+        logDebug('QQBot', 'Heartbeat acknowledged');
         break;
       case OpCode.Reconnect:
-        console.log('Reconnect requested');
+        logWarn('QQBot', 'Reconnect requested by server');
         break;
       case OpCode.InvalidSession:
-        console.log('Invalid session');
+        logError('QQBot', 'Invalid session');
         break;
     }
+  }
+
+  private sendIdentify(): void {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    
+    this.ws.send(JSON.stringify({
+      op: OpCode.Identify,
+      d: {
+        token: `QQBot ${this.token}`,
+        intents: this.intents,
+        properties: {
+          $os: 'clawchat',
+          $browser: 'clawchat-gateway',
+          $device: 'clawchat-gateway',
+        },
+      },
+    }));
+    logInfo('QQBot', 'Identify sent', { intents: this.intents });
   }
 
   private startHeartbeat(interval: number): void {
@@ -180,8 +203,54 @@ export class QQOfficialClient {
     this.messageHandler = handler;
   }
 
-  async sendMessage(channelId: string, message: string, msgId?: string): Promise<void> {
+  async sendGroupMessage(groupOpenid: string, message: string, msgId?: string): Promise<string | null> {
     await this.ensureTokenValid();
+    const body: any = {
+      content: message,
+      msg_type: 0,
+    };
+    
+    if (msgId) body.msg_id = msgId;
+    
+    logInfo('QQBot', 'Sending group message', { group_openid: groupOpenid, msg_id: msgId });
+    
+    const response = await fetch(
+      `https://api.sgroup.qq.com/v2/groups/${groupOpenid}/messages`,
+      {
+        method: 'POST',
+        headers: {
+          'Authorization': `QQBot ${this.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      }
+    );
+    if (!response.ok) {
+      const error = await response.text();
+      logError('QQBot', 'Failed to send group message', { 
+        status: response.status, 
+        error: error,
+        group_openid: groupOpenid 
+      });
+      throw new Error(`Failed to send group message: ${error}`);
+    }
+    
+    const data = await response.json();
+    logInfo('QQBot', 'Group message sent', { msg_id: data.id });
+    return data.id || null;
+  }
+
+  async sendMessage(channelId: string, message: string, msgId?: string, eventId?: string): Promise<string | null> {
+    await this.ensureTokenValid();
+    const body: any = {
+      content: message,
+    };
+    
+    if (msgId) body.msg_id = msgId;
+    if (eventId) body.event_id = eventId;
+    
+    logInfo('QQBot', 'Sending channel message', { channel_id: channelId, msg_id: msgId });
+    
     const response = await fetch(
       `https://api.sgroup.qq.com/v2/channels/${channelId}/messages`,
       {
@@ -190,21 +259,35 @@ export class QQOfficialClient {
           'Authorization': `QQBot ${this.token}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          msg_id: msgId || Date.now().toString(),
-          content: message,
-        }),
+        body: JSON.stringify(body),
       }
     );
     if (!response.ok) {
       const error = await response.text();
-      console.error('Failed to send message:', error);
+      logError('QQBot', 'Failed to send channel message', { 
+        status: response.status, 
+        error: error,
+        channel_id: channelId 
+      });
       throw new Error(`Failed to send message: ${error}`);
     }
+    
+    const data = await response.json();
+    logInfo('QQBot', 'Channel message sent', { msg_id: data.id });
+    return data.id || null;
   }
 
-  async sendPrivateMessage(userId: string, message: string): Promise<void> {
+  async sendPrivateMessage(userId: string, message: string, msgId?: string): Promise<string | null> {
     await this.ensureTokenValid();
+    const body: any = {
+      content: message,
+      msg_type: 0,
+    };
+    
+    if (msgId) body.msg_id = msgId;
+    
+    logInfo('QQBot', 'Sending private message', { user_id: userId, msg_id: msgId });
+    
     const response = await fetch(
       `https://api.sgroup.qq.com/v2/users/${userId}/messages`,
       {
@@ -213,15 +296,21 @@ export class QQOfficialClient {
           'Authorization': `QQBot ${this.token}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          content: message,
-        }),
+        body: JSON.stringify(body),
       }
     );
     if (!response.ok) {
       const error = await response.text();
-      console.error('Failed to send private message:', error);
+      logError('QQBot', 'Failed to send private message', { 
+        status: response.status, 
+        error: error,
+        user_id: userId 
+      });
       throw new Error(`Failed to send private message: ${error}`);
     }
+    
+    const data = await response.json();
+    logInfo('QQBot', 'Private message sent', { msg_id: data.id });
+    return data.id || null;
   }
 }

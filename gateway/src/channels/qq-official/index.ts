@@ -4,6 +4,8 @@ import { QQOfficialConfig, MessageEvent } from './types.js';
 
 export interface UnifiedMessage {
   id: string;
+  eventId?: string;
+  msgId?: string;
   platform: string;
   type: string;
   sender: {
@@ -19,6 +21,20 @@ export interface UnifiedMessage {
   raw: any;
   timestamp: number;
 }
+
+const HELP_TEXT = `可用指令列表：
+
+/帮助 - 显示此帮助信息
+/设置位置 地址 - 设置您的位置
+/上网 - 搜索附近网吧
+/吃饭 - 搜索附近餐厅
+/娱乐 - 搜索附近娱乐场所
+/电影 - 搜索附近电影院
+/排片 数字 - 查看影院排片表
+/热映 - 查看正在热映的电影
+/洗脚 - 搜索附近洗浴按摩场所
+
+提示：私聊可直接发送消息，群聊需要@机器人或使用/开头的指令`;
 
 export class QQOfficialChannel {
   private client: QQOfficialClient;
@@ -44,29 +60,54 @@ export class QQOfficialChannel {
     this.messageHandler = handler;
   }
 
-  async sendMessage(targetId: string, targetType: 'private' | 'group', content: string): Promise<void> {
+  async sendMessage(targetId: string, targetType: 'private' | 'group', content: string, msgId?: string, eventId?: string): Promise<string | null> {
+    if (content === '/帮助' || content === '/help' || content === '/?') {
+      content = HELP_TEXT;
+    }
+    
     if (targetType === 'private') {
-      await this.client.sendPrivateMessage(targetId, content);
+      return await this.client.sendPrivateMessage(targetId, content, msgId);
     } else {
-      await this.client.sendMessage(targetId, content);
+      return await this.client.sendGroupMessage(targetId, content, msgId);
     }
   }
 
   private normalize(event: MessageEvent): UnifiedMessage {
-    const isGroup = !!event.guild_id;
+    let chatType: 'group' | 'private' = 'private';
+    let chatId = '';
+    
+    if (event.group_openid) {
+      chatType = 'group';
+      chatId = event.group_openid;
+    } else if (event.author.user_openid) {
+      chatType = 'private';
+      chatId = event.author.user_openid;
+    } else if (event.guild_id) {
+      chatType = 'private';
+      chatId = event.guild_id;
+    } else if (event.channel_id) {
+      chatType = 'private';
+      chatId = event.channel_id;
+    }
+    
+    let content = event.content || '';
+    content = content.replace(/<@!\d+>/g, '').trim();
+    
     return {
       id: event.id || uuidv4(),
+      eventId: event.event_id,
+      msgId: event.id,
       platform: 'qq-official',
       type: 'text',
       sender: {
-        id: event.author.id,
-        name: event.author.username,
+        id: event.author.member_openid || event.author.user_openid || event.author.id,
+        name: event.author.username || 'User',
       },
       chat: {
-        id: event.channel_id || event.guild_id || '',
-        type: isGroup ? 'group' : 'private',
+        id: chatId,
+        type: chatType,
       },
-      content: event.content,
+      content: content,
       raw: event,
       timestamp: Date.now(),
     };
@@ -80,7 +121,8 @@ export class QQOfficialChannel {
     }
     
     if (msg.chat.type === 'group') {
-      const hasAt = msg.content.includes('<@!');
+      const rawContent = msg.raw?.content || '';
+      const hasAt = rawContent.includes('<@!');
       const hasKeyword = trigger.group.keyword.some(k => msg.content.startsWith(k));
       return (trigger.group.at && hasAt) || hasKeyword;
     }

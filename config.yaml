@@ -19,6 +19,11 @@ channels:
       private:
         enabled: true
 
+services:
+  amap:
+    enabled: true
+    apiKey: "b4153cc6f7f9207a1a483bf1b1c66ca2"
+
 security:
   bash:
     allowed:
