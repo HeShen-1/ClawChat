@@ -33,34 +33,39 @@ PROVIDER_ENDPOINTS = {
     "openrouter": "https://openrouter.ai/api/v1/chat/completions",
 }
 
+
 def load_yaml_config() -> dict:
     if config_path.exists():
         with open(config_path, 'r', encoding='utf-8') as f:
             return yaml.safe_load(f) or {}
     return {}
 
+
 def load_config() -> dict:
     provider = os.getenv("LLM_PROVIDER", "openai")
     api_key_env = API_KEY_MAP.get(provider, "OPENAI_API_KEY")
     api_key = os.getenv(api_key_env, "")
-    
+
     extra_config = {}
     if provider == "volcengine":
         extra_config["endpoint"] = os.getenv("VOLCENGINE_ENDPOINT", "https://ark.cn-beijing.volces.com/api/v3/chat/completions")
     elif provider in PROVIDER_ENDPOINTS:
         extra_config["endpoint"] = PROVIDER_ENDPOINTS[provider]
-    
+
     yaml_config = load_yaml_config()
-    
+
+    # 高德地图配置：环境变量优先于 YAML 配置
     amap_config = yaml_config.get("services", {}).get("amap", {})
-    amap_enabled = amap_config.get("enabled", False)
-    amap_api_key = amap_config.get("apiKey", "")
-    
-    if os.getenv("AMAP_ENABLED"):
-        amap_enabled = os.getenv("AMAP_ENABLED", "false").lower() == "true"
-    if os.getenv("AMAP_API_KEY"):
-        amap_api_key = os.getenv("AMAP_API_KEY", "")
-    
+
+    # 优先从环境变量读取，如果不存在则使用 YAML 配置
+    amap_enabled_str = os.getenv("AMAP_ENABLED")
+    if amap_enabled_str is not None:
+        amap_enabled = amap_enabled_str.lower() == "true"
+    else:
+        amap_enabled = amap_config.get("enabled", False)
+
+    amap_api_key = os.getenv("AMAP_API_KEY") or amap_config.get("apiKey", "")
+
     return {
         "llm": {
             "provider": provider,

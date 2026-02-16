@@ -10,8 +10,9 @@ runner:
 channels:
   qq-official:
     enabled: true
-    appId: "102857500"
-    appSecret: "naOC1rhYPH92vpjeaWTQOMLKKKLNPSVZ"
+    # 敏感信息请通过环境变量配置：QQ_OFFICIAL_APP_ID 和 QQ_OFFICIAL_APP_SECRET
+    appId: ""
+    appSecret: ""
     trigger:
       group:
         at: true
@@ -22,7 +23,8 @@ channels:
 services:
   amap:
     enabled: true
-    apiKey: "b4153cc6f7f9207a1a483bf1b1c66ca2"
+    # 敏感信息请通过环境变量配置：AMAP_API_KEY
+    apiKey: ""
 
 security:
   bash:

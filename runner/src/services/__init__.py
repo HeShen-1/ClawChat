@@ -1,11 +1,21 @@
 from .amap import AmapClient, POI, Route, RouteStep
 from .internet_cafe import InternetCafeService, InternetCafeRecommendation, InternetCafePackage
-from .movie import MovieService, Movie, Showtime, CinemaSchedule
-from .spa import SpaService as SpaRecommendationService, SpaRecommendation, SpaTechnician, SpaService as SpaServiceItem
+from .spa import SpaService, SpaRecommendation
+from .system_control import SystemControlService, SystemInfo, VolumeInfo
+from .file_manager import FileManagerService, FileInfo, DirectoryInfo
+from .info_query import InfoQueryService, CPUInfo, MemoryInfo, DiskInfo, NetworkInfo, ProcessInfo, BatteryInfo
+from .base import BaseService
 
 __all__ = [
+    # 高德地图服务
     'AmapClient', 'POI', 'Route', 'RouteStep',
+    # 生活服务
     'InternetCafeService', 'InternetCafeRecommendation', 'InternetCafePackage',
-    'MovieService', 'Movie', 'Showtime', 'CinemaSchedule',
-    'SpaRecommendationService', 'SpaRecommendation', 'SpaTechnician', 'SpaServiceItem'
+    'SpaService', 'SpaRecommendation',
+    # PC端控制服务
+    'SystemControlService', 'SystemInfo', 'VolumeInfo',
+    'FileManagerService', 'FileInfo', 'DirectoryInfo',
+    'InfoQueryService', 'CPUInfo', 'MemoryInfo', 'DiskInfo', 'NetworkInfo', 'ProcessInfo', 'BatteryInfo',
+    # 基础类
+    'BaseService'
 ]
