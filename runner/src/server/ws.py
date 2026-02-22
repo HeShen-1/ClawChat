@@ -53,12 +53,20 @@ class RunnerServer:
         
         if method == "sendMessage":
             content = params.get("content", "")[:100]
-            log_info("Runner", "Processing message", {"content_preview": content + "..." if len(params.get("content", "")) > 100 else content})
+            chat_type = params.get("chat_type", "private")
+            platform = params.get("platform", "qq")
+            log_info("Runner", "Processing message", {
+                "content_preview": content + "..." if len(params.get("content", "")) > 100 else content,
+                "chat_type": chat_type,
+                "platform": platform
+            })
             
             result = await self.runner.run(
                 params.get("content", ""),
                 params.get("context", []),
-                chat_id=params.get("chat_id", "default")
+                chat_id=params.get("chat_id", "default"),
+                chat_type=chat_type,
+                platform=platform
             )
             
             response = {

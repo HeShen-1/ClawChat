@@ -56,18 +56,32 @@
 
 支持通过 SKILL.md 文件定义技能，支持多种触发方式：
 
+| 技能           | 触发命令              | 关键词             | 功能说明                   |
+| -------------- | --------------------- | ------------------ | -------------------------- |
+| **翻译助手**   | `/翻译`, `/translate` | 翻译, translate    | 多语言翻译，自动识别源语言 |
+| **会议助手**   | `/会议`, `/meeting`   | 会议纪要, 会议记录 | 整理会议纪要，提取待办事项 |
+| **数据分析师** | `/分析`, `/analyze`   | 数据分析, 统计分析 | 数据分析，生成图表建议     |
+| **产品经理**   | `/产品`, `/prd`       | PRD, 需求文档      | PRD撰写，需求拆解分析      |
+| **运营助手**   | `/运营`, `/operate`   | 写文案, 活动方案   | 文案撰写，活动策划         |
+| **智能提醒**   | `/提醒`, `/remind`    | 提醒我, 记得       | 定时提醒，任务跟踪         |
+
+技能文件示例：
+
 ```markdown
 ---
-id: translator
-name: 翻译助手
+name: translator
+version: 1.0.0
+description: 多语言翻译助手
 triggers:
   - type: command
-    value: /翻译
+    pattern: /翻译
   - type: keyword
-    value: ["翻译", "translate"]
+    pattern: 翻译
 ---
 
-将用户输入翻译成目标语言...
+# 翻译助手
+
+你是一个专业的翻译助手...
 ```
 
 ### 🏗️ 技术架构
@@ -402,12 +416,19 @@ clawchat/
 │       │   ├── working.py           # 工作记忆
 │       │   └── embeddings.py        # 嵌入模型
 │       └── skills/            # 技能模块
-│           ├── manager.py           # 技能管理器
-│           ├── parser.py            # SKILL.md 解析器
-│           ├── loader.py            # 技能加载器
-│           ├── executor.py          # 技能执行器
-│           └── builtin/             # 内置技能
-│               └── translator.md    # 翻译助手技能
+            ├── manager.py           # 技能管理器
+            ├── parser.py            # SKILL.md 解析器
+            ├── loader.py            # 技能加载器
+            ├── executor.py          # 技能执行器
+            └── types.py             # 技能类型定义
+│
+├── 📁 skills/                  # 技能目录
+│   ├── translator/            # 翻译助手
+│   ├── meeting-assistant/     # 会议助手
+│   ├── data-analyst/          # 数据分析师
+│   ├── product-manager/       # 产品经理
+│   ├── operation-assistant/   # 运营助手
+│   └── smart-reminder/        # 智能提醒
 │
 ├── 📁 docs/                    # 文档
 │   └── plans/                 # 架构设计文档
@@ -528,19 +549,23 @@ security:
 
 ### 添加新技能
 
-1. 创建 `skills/my_skill.md`：
+1. 创建 `skills/my_skill/SKILL.md`：
 
 ```markdown
 ---
-id: my_skill
-name: 我的技能
+name: my_skill
+version: 1.0.0
+description: 我的技能描述
 triggers:
   - type: command
-    value: /我的技能
+    pattern: /我的技能
   - type: keyword
-    value: ["关键词1", "关键词2"]
+    pattern: 关键词1
+tools: []
 priority: normal
 ---
+
+# 我的技能
 
 ## 描述
 
@@ -553,6 +578,13 @@ priority: normal
 ```
 
 2. 技能自动加载，无需重启
+
+**技能文件规范：**
+
+- 技能文件必须放在子目录中，命名为 `SKILL.md`
+- 支持命令触发（`type: command`）和关键词触发（`type: keyword`）
+- 优先级可选：`low`, `normal`, `high`, `critical`
+- 可通过 `tools` 字段声明需要的工具
 
 ### 添加新工具
 

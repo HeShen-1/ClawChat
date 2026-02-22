@@ -147,10 +147,6 @@ class InternetCafeService:
         if rec.poi.rating:
             lines.append(f"⭐ 评分: {rec.poi.rating:.1f}/5.0")
         
-        lines.append("\n💰 套餐信息:")
-        for pkg in rec.packages[:3]:
-            lines.append(f"  • {pkg.name}: ¥{pkg.price:.0f}/{pkg.duration_hours:.0f}小时 ({pkg.description})")
-        
         if rec.route:
             distance_km = rec.route.distance / 1000
             duration_min = rec.route.duration / 60

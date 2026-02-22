@@ -37,7 +37,6 @@ async def main():
     memory_config["openai_api_key"] = llm_config.get("api_key")
     
     skills_config = config.get("skills", {})
-    skills_config["llm_gateway"] = llm
     
     runner_config = {
         "llm": llm_config,

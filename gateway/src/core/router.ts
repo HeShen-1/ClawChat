@@ -37,7 +37,13 @@ export async function handleMessage(message: any): Promise<void> {
     
     const chatId = message.chat.id;
     
-    const response = await rpcClient.sendMessage(message.content, [], chatId);
+    const response = await rpcClient.sendMessage(
+      message.content, 
+      [], 
+      chatId,
+      message.chat.type,
+      message.platform
+    );
     
     logInfo('Router', 'Sending response', { 
       chat_type: message.chat.type,

@@ -5,7 +5,7 @@ from ..llm import LLMGateway, create_gateway, Message, ToolDefinition
 from ..tools import ToolRegistry, ToolExecutor
 from ..memory import MemoryManager, create_memory_manager
 from ..skills import SkillManager, create_skill_manager
-from .prompt import build_prompt, strip_markdown
+from .prompts import build_prompt, strip_markdown, SYSTEM_PROMPT, get_prompt_manager
 from ..utils import log_info, log_error
 from ..services.amap import AmapClient
 from ..services.internet_cafe import InternetCafeService
@@ -41,6 +41,7 @@ class AgentRunner:
         self.tools = tools or ToolRegistry()
         self.tool_executor = ToolExecutor(self.tools)
         self.max_steps = max_steps
+        self._tool_definitions_cache: Optional[List[ToolDefinition]] = None
         
         self.user_location: Optional[str] = None
         self.amap_client: Optional[AmapClient] = None
@@ -387,8 +388,20 @@ class AgentRunner:
         self.user_location = location
         log_info("Agent", "User location set", {"location": location})
     
-    async def run(self, message: str, context: list[str], chat_id: str = "default") -> str:
-        log_info("Agent", "Processing message", {"message_length": len(message), "chat_id": chat_id})
+    async def run(
+        self, 
+        message: str, 
+        context: list[str], 
+        chat_id: str = "default",
+        chat_type: str = "private",
+        platform: str = "qq"
+    ) -> str:
+        log_info("Agent", "Processing message", {
+            "message_length": len(message), 
+            "chat_id": chat_id,
+            "chat_type": chat_type,
+            "platform": platform
+        })
         
         self.init_pc_control_services()
         
@@ -412,9 +425,9 @@ class AgentRunner:
                 ctx = ExecutionContext(
                     user_id=chat_id,
                     user_name="user",
-                    platform="qq",
+                    platform=platform,
                     chat_id=chat_id,
-                    chat_type="private",
+                    chat_type=chat_type,
                     timestamp=__import__('datetime').datetime.now(),
                     raw_message={"content": message},
                     session_id=chat_id
@@ -443,6 +456,8 @@ class AgentRunner:
     
     async def _execute_skill(self, skill, message: str, chat_id: str) -> str:
         try:
+            log_info("Agent", "Executing skill", {"skill": skill.metadata.name, "message": message[:50]})
+            
             memory_context = await self.memory_manager.get_context(chat_id)
             
             result = await self.skill_manager.execute_skill(
@@ -464,10 +479,12 @@ class AgentRunner:
                 await self.memory_manager.add_message(
                     chat_id=chat_id,
                     role="assistant",
-                    content=result.output
+                    content=result.response
                 )
-                return result.output
+                log_info("Agent", "Skill execution completed", {"skill": skill.metadata.name, "response_length": len(result.response)})
+                return result.response
             else:
+                log_error("Agent", "Skill execution failed", {"skill": skill.metadata.name, "error": result.error})
                 return f"技能执行失败: {result.error}"
         except Exception as e:
             log_error("Agent", "Skill execution failed", {"skill": skill.metadata.name, "error": str(e)})
@@ -518,6 +535,18 @@ class AgentRunner:
     def _build_messages_from_memory(self, memory_context, message: str, context: list[str]) -> List[Message]:
         messages = []
         
+        messages.append(Message(
+            role="system",
+            content=SYSTEM_PROMPT
+        ))
+        
+        if context:
+            for ctx in context:
+                messages.append(Message(
+                    role="system",
+                    content=f"上下文信息: {ctx}"
+                ))
+        
         if memory_context.working_memory:
             for key, value in memory_context.working_memory.items():
                 messages.append(Message(
@@ -544,12 +573,24 @@ class AgentRunner:
         return messages
     
     def _get_tool_definitions(self) -> List[ToolDefinition]:
-        definitions = []
-        for tool_name in self.tools.list_all():
-            tool = self.tools.get(tool_name)
-            if tool and hasattr(tool, 'get_definition'):
-                definitions.append(tool.get_definition())
-        return definitions
+        if self._tool_definitions_cache is None:
+            self._tool_definitions_cache = self.tools.get_tool_definitions()
+        return self._tool_definitions_cache
+    
+    def _sanitize_error_message(self, error: str) -> str:
+        sensitive_patterns = [
+            (r'api[_-]?key[=:]\s*\S+', 'api_key=***'),
+            (r'token[=:]\s*\S+', 'token=***'),
+            (r'password[=:]\s*\S+', 'password=***'),
+            (r'secret[=:]\s*\S+', 'secret=***'),
+            (r'[A-Za-z]:\\[^\s]+', '[PATH]'),
+            (r'/home/[^\s]+', '[PATH]'),
+            (r'/var/[^\s]+', '[PATH]'),
+        ]
+        sanitized = error
+        for pattern, replacement in sensitive_patterns:
+            sanitized = re.sub(pattern, replacement, sanitized, flags=re.IGNORECASE)
+        return sanitized
     
     async def _execute_llm_tool(self, tool_name: str, parameters: Dict[str, Any]) -> str:
         log_info("Agent", "Executing tool", {"tool": tool_name, "params": parameters})
@@ -558,8 +599,9 @@ class AgentRunner:
             result = await self.tool_executor.execute(tool_name, parameters)
             return str(result)
         except Exception as e:
-            log_error("Agent", "Tool execution failed", {"tool": tool_name, "error": str(e)})
-            return f"工具执行失败: {str(e)}"
+            error_msg = self._sanitize_error_message(str(e))
+            log_error("Agent", "Tool execution failed", {"tool": tool_name, "error": error_msg})
+            return f"工具执行失败: {error_msg}"
     
     async def _handle_internet_cafe_command(self, message: str, chat_id: str) -> str:
         if not self.amap_client:
@@ -590,10 +632,6 @@ class AgentRunner:
                     result_lines.append(f"   距离: {rec.poi.distance:.0f}米")
                 if rec.poi.rating:
                     result_lines.append(f"   评分: {rec.poi.rating:.1f}星")
-                
-                result_lines.append("   套餐:")
-                for pkg in rec.packages[:3]:
-                    result_lines.append(f"     - {pkg.name}: {pkg.price:.0f}元/{pkg.duration_hours:.0f}小时")
                 
                 if rec.route:
                     distance_km = rec.route.distance / 1000

@@ -9,11 +9,13 @@ from .schema import (
 )
 from .file import FileReadTool, FileWriteTool, FileListTool
 from .bash import BashTool
+from ..utils import log_info
 
 
 def create_default_registry(config: dict = None) -> ToolRegistry:
     config = config or {}
     from pathlib import Path
+    import os
     
     registry = ToolRegistry()
     
@@ -22,9 +24,17 @@ def create_default_registry(config: dict = None) -> ToolRegistry:
         str(Path.home() / ".clawchat" / "workspace")
     )
     
-    registry.register(FileReadTool(workspace))
-    registry.register(FileWriteTool(workspace))
-    registry.register(FileListTool(workspace))
+    workspace_path = Path(workspace)
+    if not workspace_path.is_absolute():
+        workspace_path = Path.cwd() / workspace_path
+    workspace_path = workspace_path.resolve()
+    workspace_path.mkdir(parents=True, exist_ok=True)
+    
+    log_info("Tools", "Workspace initialized", {"workspace": str(workspace_path)})
+    
+    registry.register(FileReadTool(str(workspace_path)))
+    registry.register(FileWriteTool(str(workspace_path)))
+    registry.register(FileListTool(str(workspace_path)))
     
     bash_config = config.get("security", {}).get("bash", {})
     registry.register(BashTool(

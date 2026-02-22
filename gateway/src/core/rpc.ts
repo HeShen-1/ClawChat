@@ -61,7 +61,13 @@ export class RpcClient {
     }
   }
 
-  async sendMessage(content: string, context: string[], chatId?: string): Promise<string> {
+  async sendMessage(
+    content: string, 
+    context: string[], 
+    chatId?: string,
+    chatType?: 'private' | 'group',
+    platform?: string
+  ): Promise<string> {
     if (!this.ws || !this.isConnected) {
       throw new Error('Not connected to Runner');
     }
@@ -70,7 +76,13 @@ export class RpcClient {
       const request = {
         jsonrpc: '2.0',
         method: 'sendMessage',
-        params: { content, context, chat_id: chatId || 'default' },
+        params: { 
+          content, 
+          context, 
+          chat_id: chatId || 'default',
+          chat_type: chatType || 'private',
+          platform: platform || 'qq'
+        },
         id: Date.now().toString()
       };
 

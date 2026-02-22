@@ -1,0 +1,9 @@
+{
+  "name": "ClawChat Test Config",
+  "version": "1.0.0",
+  "created": "2026-02-22T19:47:35.754029",
+  "settings": {
+    "debug": true,
+    "log_level": "info"
+  }
+}

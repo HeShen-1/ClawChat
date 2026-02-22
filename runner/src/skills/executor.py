@@ -2,7 +2,8 @@ import asyncio
 from typing import Optional
 
 from .types import Skill, SkillExecutionContext, SkillResult
-from tools.executor import ToolExecutor
+from ..tools.executor import ToolExecutor
+from ..utils import log_info, log_error
 
 
 class SkillExecutor:
@@ -22,6 +23,9 @@ class SkillExecutor:
         context: SkillExecutionContext
     ) -> SkillResult:
         try:
+            log_info("SkillExecutor", f"Executing skill: {skill.name}", {
+                "user_message": context.user_message[:100] if context.user_message else ""
+            })
             return await asyncio.wait_for(
                 self._execute_internal(skill, context),
                 timeout=skill.metadata.max_execution_time or self.default_timeout
@@ -33,6 +37,7 @@ class SkillExecutor:
                 error=f"Skill execution timeout ({skill.metadata.max_execution_time}s)"
             )
         except Exception as e:
+            log_error("SkillExecutor", f"Skill execution failed: {skill.name}", {"error": str(e)})
             return SkillResult(
                 success=False,
                 response="",
@@ -53,10 +58,12 @@ class SkillExecutor:
                     self.llm_gateway.register_tool(
                         tool.schema.to_tool_definition()
                     )
+                    log_info("SkillExecutor", f"Registered tool: {tool_name}")
         
         async def tool_handler(name: str, args: dict) -> str:
             if not self.tool_executor:
                 return "Tool executor not available"
+            log_info("SkillExecutor", f"Executing tool: {name}", {"args": args})
             result = await self.tool_executor.execute(name, args)
             return result.to_string()
         
@@ -77,11 +84,11 @@ class SkillExecutor:
         skill: Skill,
         context: SkillExecutionContext
     ) -> list[dict]:
-        system_prompt = f"""你正在执行 Skill: {skill.name}
+        system_prompt = f"""你正在执行技能: {skill.name}
 
 {skill.instructions}
 
-请根据用户的请求执行相应的操作。"""
+请根据用户的请求执行相应的操作。如果需要操作文件，请使用提供的文件工具。"""
 
         messages = [
             {"role": "system", "content": system_prompt}

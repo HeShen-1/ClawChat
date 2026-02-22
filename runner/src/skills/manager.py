@@ -13,7 +13,8 @@ from .types import (
     SkillExecutionContext,
     SkillResult
 )
-from tools.executor import ToolExecutor
+from ..tools.executor import ToolExecutor
+from ..utils import log_info
 
 
 class SkillManager:
@@ -54,6 +55,7 @@ class SkillManager:
         
         for skill in skills:
             self._register_skill(skill)
+            log_info("SkillManager", f"Skill registered", {"name": skill.name, "triggers": len(skill.triggers)})
         
         return len(skills)
     
@@ -139,26 +141,39 @@ class SkillManager:
     
     async def execute_skill(
         self,
-        name: str,
-        context: SkillExecutionContext
+        skill_id: str = None,
+        name: str = None,
+        message: str = "",
+        context: dict = None
     ) -> SkillResult:
-        skill = self.get_skill(name)
+        skill_name = skill_id or name
+        skill = self.get_skill(skill_name)
         
         if not skill:
             return SkillResult(
                 success=False,
                 response="",
-                error=f"Skill not found: {name}"
+                error=f"Skill not found: {skill_name}"
             )
         
         if not skill.metadata.enabled:
             return SkillResult(
                 success=False,
                 response="",
-                error=f"Skill is disabled: {name}"
+                error=f"Skill is disabled: {skill_name}"
             )
         
-        return await self.executor.execute(skill, context)
+        execution_context = SkillExecutionContext(
+            skill=skill,
+            user_message=message,
+            chat_id=context.get("chat_id", "default") if context else "default",
+            user_id=context.get("chat_id", "default") if context else "default",
+            platform=context.get("platform", "qq") if context else "qq",
+            variables=context or {},
+            conversation_history=context.get("conversation_history", []) if context else []
+        )
+        
+        return await self.executor.execute(skill, execution_context)
     
     async def execute_matching_skill(
         self,

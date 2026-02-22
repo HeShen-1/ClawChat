@@ -1,0 +1,67 @@
+{
+  "file_manager_tests": {
+    "description": "文件管理技能测试消息",
+    "messages": [
+      {
+        "name": "读取文件",
+        "content": "读取文件 meeting-record.txt",
+        "expected": "返回文件内容"
+      },
+      {
+        "name": "查看目录",
+        "content": "/文件 列表 .",
+        "expected": "返回目录列表"
+      },
+      {
+        "name": "写入文件",
+        "content": "写入文件 hello.txt 内容：你好，这是测试消息",
+        "expected": "确认文件已保存"
+      },
+      {
+        "name": "搜索文件",
+        "content": "/文件 搜索 . *.csv",
+        "expected": "返回匹配的CSV文件"
+      }
+    ]
+  },
+  "data_analyst_tests": {
+    "description": "数据分析技能测试消息",
+    "messages": [
+      {
+        "name": "分析CSV数据",
+        "content": "/分析 sales_data_2024.csv",
+        "expected": "返回数据分析报告"
+      },
+      {
+        "name": "关键词触发",
+        "content": "帮我做数据分析",
+        "expected": "触发数据分析技能"
+      }
+    ]
+  },
+  "translator_tests": {
+    "description": "翻译技能测试消息",
+    "messages": [
+      {
+        "name": "翻译英文",
+        "content": "/翻译 Hello, how are you?",
+        "expected": "返回中文翻译"
+      },
+      {
+        "name": "翻译中文",
+        "content": "翻译 你好，世界！ 到英文",
+        "expected": "返回英文翻译"
+      }
+    ]
+  },
+  "meeting_tests": {
+    "description": "会议助手测试消息",
+    "messages": [
+      {
+        "name": "整理会议记录",
+        "content": "/会议 请帮我整理今天的会议记录",
+        "expected": "返回结构化会议记录"
+      }
+    ]
+  }
+}

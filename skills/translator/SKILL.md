@@ -1,12 +1,16 @@
 ---
 name: translator
 version: 1.0.0
-description: 多语言翻译助手
+description: 多语言翻译助手，支持自动识别源语言并翻译
 triggers:
   - type: command
     pattern: /翻译
+  - type: command
+    pattern: /translate
   - type: keyword
     pattern: 翻译
+  - type: keyword
+    pattern: translate
 tools: []
 priority: normal
 ---
@@ -28,10 +32,30 @@ priority: normal
    - 英文内容翻译为中文
    - 其他语言翻译为中文
 
+## 输出格式
+
+```
+📝 原文 (检测语言):
+[原文内容]
+
+🌐 译文:
+[翻译结果]
+```
+
 ## 示例
 
 用户: /翻译 Hello World
-助手: 世界你好
+助手: 
+📝 原文 (英语):
+Hello World
+
+🌐 译文:
+世界你好
 
 用户: 翻译这段话到日语：你好
-助手: こんにちは
+助手:
+📝 原文 (中文):
+你好
+
+🌐 译文 (日语):
+こんにちは
