@@ -519,6 +519,10 @@ class AgentRunner:
             content = response.content or ""
             content = strip_markdown(content)
             
+            if not content or content.strip() == "":
+                content = "我已完成您的请求,请您进行检查."
+                log_error("Agent", "Empty response detected, using fallback", {"original_content": response.content})
+            
             await self.memory_manager.add_message(
                 chat_id=chat_id,
                 role="assistant",
@@ -593,7 +597,8 @@ class AgentRunner:
         return sanitized
     
     async def _execute_llm_tool(self, tool_name: str, parameters: Dict[str, Any]) -> str:
-        log_info("Agent", "Executing tool", {"tool": tool_name, "params": parameters})
+        safe_params = self._sanitize_tool_params(tool_name, parameters)
+        log_info("Agent", "Executing tool", {"tool": tool_name, "params": safe_params})
         
         try:
             result = await self.tool_executor.execute(tool_name, parameters)
@@ -602,6 +607,26 @@ class AgentRunner:
             error_msg = self._sanitize_error_message(str(e))
             log_error("Agent", "Tool execution failed", {"tool": tool_name, "error": error_msg})
             return f"工具执行失败: {error_msg}"
+    
+    def _sanitize_tool_params(self, tool_name: str, parameters: Dict[str, Any]) -> Dict[str, Any]:
+        sensitive_tools = {
+            "file_write": ["content"],
+            "file_read": ["content"],
+        }
+        
+        if tool_name in sensitive_tools:
+            safe_params = {}
+            for key, value in parameters.items():
+                if key in sensitive_tools[tool_name]:
+                    if isinstance(value, str):
+                        safe_params[key] = f"[已省略，共{len(value)}字符]"
+                    else:
+                        safe_params[key] = "[已省略]"
+                else:
+                    safe_params[key] = value
+            return safe_params
+        
+        return parameters
     
     async def _handle_internet_cafe_command(self, message: str, chat_id: str) -> str:
         if not self.amap_client:

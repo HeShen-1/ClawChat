@@ -51,10 +51,30 @@ security:
       - node
       - python
       - pip
+      - ls
+      - dir
+      - pwd
+      - find
+      - cat
+      - echo
+      - cd
+      - mkdir
+      - touch
+      - head
+      - tail
+      - wc
+      - grep
+      - sort
+      - uniq
+      - which
+      - where
     forbidden:
       - "rm -rf /"
+      - "rm -rf /*"
       - "sudo"
       - "curl.*|sh"
+      - "wget.*|sh"
+      - ":(){ :|:& };:"
   file:
     workspace: "./test_data"
     allowedPaths:

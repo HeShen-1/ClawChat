@@ -427,8 +427,7 @@ clawchat/
 │   ├── meeting-assistant/     # 会议助手
 │   ├── data-analyst/          # 数据分析师
 │   ├── product-manager/       # 产品经理
-│   ├── operation-assistant/   # 运营助手
-│   └── smart-reminder/        # 智能提醒
+│   └── operation-assistant/   # 运营助手
 │
 ├── 📁 docs/                    # 文档
 │   └── plans/                 # 架构设计文档

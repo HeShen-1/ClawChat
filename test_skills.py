@@ -30,7 +30,6 @@ def print_test_guide():
 | product-manager | /产品 | PRD、需求文档 | 产品需求文档 |
 | operation-assistant | /运营 | 运营方案、营销文案 | 运营文案生成 |
 | translator | /翻译 | 翻译、translate | 多语言翻译 |
-| smart-reminder | /提醒 | 提醒我、定时提醒 | 智能提醒 |
 
 ### 2. 文件管理技能测试（推荐先测试）
 
