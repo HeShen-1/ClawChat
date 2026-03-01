@@ -175,6 +175,14 @@ class AmapClient:
     ) -> List[POI]:
         return await self.search_poi("洗浴|足浴|按摩|SPA|养生|足疗|汗蒸", location=location, radius=radius, limit=limit)
     
+    async def search_cafes(
+        self,
+        location: str,
+        radius: int = 3000,
+        limit: int = 10
+    ) -> List[POI]:
+        return await self.search_poi("咖啡|咖啡馆|咖啡厅|星巴克|瑞幸|Costa", location=location, radius=radius, limit=limit)
+    
     async def search_around(
         self,
         location: str,

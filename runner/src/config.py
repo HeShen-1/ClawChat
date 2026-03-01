@@ -61,6 +61,14 @@ def load_config() -> dict:
         amap_enabled = amap_config.get("enabled", False)
     amap_api_key = os.getenv("AMAP_API_KEY") or amap_config.get("apiKey", "")
     
+    tavily_config = yaml_config.get("services", {}).get("tavily", {})
+    tavily_enabled_str = os.getenv("TAVILY_ENABLED")
+    if tavily_enabled_str is not None:
+        tavily_enabled = tavily_enabled_str.lower() == "true"
+    else:
+        tavily_enabled = tavily_config.get("enabled", False)
+    tavily_api_key = os.getenv("TAVILY_API_KEY") or tavily_config.get("api_key", "")
+    
     memory_config = yaml_config.get("memory", {})
     
     skills_config = yaml_config.get("skills", {})
@@ -100,6 +108,10 @@ def load_config() -> dict:
             "amap": {
                 "enabled": amap_enabled,
                 "api_key": amap_api_key,
+            },
+            "tavily": {
+                "enabled": tavily_enabled,
+                "api_key": tavily_api_key,
             },
         },
     }

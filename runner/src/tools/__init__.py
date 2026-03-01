@@ -9,6 +9,7 @@ from .schema import (
 )
 from .file import FileReadTool, FileWriteTool, FileListTool
 from .bash import BashTool
+from .tavily import TavilySearchTool, TavilyNewsTool
 from ..utils import log_info
 
 
@@ -43,6 +44,12 @@ def create_default_registry(config: dict = None) -> ToolRegistry:
         timeout=bash_config.get("timeout", 30000)
     ))
     
+    tavily_config = config.get("services", {}).get("tavily", {})
+    if tavily_config.get("enabled") and tavily_config.get("api_key"):
+        registry.register(TavilySearchTool(tavily_config["api_key"]))
+        registry.register(TavilyNewsTool(tavily_config["api_key"]))
+        log_info("Tools", "Tavily tools registered")
+    
     return registry
 
 
@@ -58,5 +65,7 @@ __all__ = [
     "FileWriteTool",
     "FileListTool",
     "BashTool",
+    "TavilySearchTool",
+    "TavilyNewsTool",
     "create_default_registry",
 ]

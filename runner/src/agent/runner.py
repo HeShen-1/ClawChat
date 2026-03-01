@@ -13,6 +13,7 @@ from ..services.spa import SpaService
 from ..services.system_control import SystemControlService
 from ..services.file_manager import FileManagerService
 from ..services.info_query import InfoQueryService
+from ..services.daily_report import DailyReportService
 from ..core import (
     CommandEngine,
     CommandDefinition,
@@ -47,6 +48,7 @@ class AgentRunner:
         self.amap_client: Optional[AmapClient] = None
         self.internet_cafe_service: Optional[InternetCafeService] = None
         self.spa_service: Optional[SpaService] = None
+        self.daily_report_service: Optional[DailyReportService] = None
         
         self.system_control: Optional[SystemControlService] = None
         self.file_manager: Optional[FileManagerService] = None
@@ -72,6 +74,10 @@ class AgentRunner:
         self.amap_client = amap_client
         self.internet_cafe_service = InternetCafeService(amap_client)
         self.spa_service = SpaService(amap_client)
+    
+    def set_daily_report_service(self, daily_report_service: DailyReportService):
+        self.daily_report_service = daily_report_service
+        log_info("Agent", "Daily report service set")
     
     def init_pc_control_services(self):
         if self.command_engine is not None:
@@ -249,11 +255,28 @@ class AgentRunner:
         ))
         
         self.command_engine.register_command(CommandDefinition(
+            name="喝咖啡",
+            aliases=["咖啡", "coffee", "cafe"],
+            description="搜索附近咖啡馆",
+            category=CommandCategory.LIFE_SERVICE,
+            handler=lambda **kwargs: self._handle_cafe_cmd(kwargs.get('chat_id', 'default'))
+        ))
+        
+        self.command_engine.register_command(CommandDefinition(
             name="帮助",
             aliases=["help", "?"],
             description="查看可用指令列表",
             category=CommandCategory.CUSTOM,
             handler=lambda **kwargs: self._handle_help_cmd()
+        ))
+        
+        self.command_engine.register_command(CommandDefinition(
+            name="日报",
+            aliases=["daily", "ai日报", "今日AI"],
+            description="获取今日AI日报（AI增强版，约30-60秒，使用LLM深度分析）",
+            category=CommandCategory.CUSTOM,
+            handler=lambda context, **kwargs: self._handle_daily_report_cmd(context.chat_id, use_llm=True),
+            timeout=120
         ))
     
     async def _handle_lock_screen(self) -> str:
@@ -381,8 +404,15 @@ class AgentRunner:
     async def _handle_spa_cmd(self, chat_id: str) -> str:
         return await self._handle_spa_command("/洗脚", chat_id)
     
+    async def _handle_cafe_cmd(self, chat_id: str) -> str:
+        return await self._handle_cafe_command("/喝咖啡", chat_id)
+    
     async def _handle_help_cmd(self) -> str:
         return self.command_engine.get_help()
+    
+    async def _handle_daily_report_cmd(self, chat_id: str, use_llm: bool = False, force_regenerate: bool = False) -> str:
+        command = "/日报增强" if use_llm else "/日报"
+        return await self._handle_daily_report_command(command, chat_id, use_llm, force_regenerate)
     
     def set_user_location(self, location: str):
         self.user_location = location
@@ -454,6 +484,148 @@ class AgentRunner:
         
         return await self._run_llm_conversation(message, context, chat_id)
     
+    async def run_stream(
+        self, 
+        message: str, 
+        context: list[str], 
+        chat_id: str = "default",
+        chat_type: str = "private",
+        platform: str = "qq"
+    ):
+        from typing import AsyncIterator
+        
+        log_info("Agent", "Processing message (stream)", {
+            "message_length": len(message), 
+            "chat_id": chat_id,
+            "chat_type": chat_type,
+            "platform": platform
+        })
+        
+        self.init_pc_control_services()
+        
+        if message.strip() in ["/确认", "/confirm", "确认"]:
+            if chat_id in self._pending_confirms:
+                pending_msg, pending_ctx = self._pending_confirms.pop(chat_id)
+                result = await self._execute_command_force(pending_msg, pending_ctx, chat_id)
+                yield result
+                return
+            else:
+                yield "没有待确认的操作"
+                return
+        
+        if message.strip() in ["/取消", "/cancel", "取消"]:
+            if chat_id in self._pending_confirms:
+                self._pending_confirms.pop(chat_id)
+                yield "已取消操作"
+                return
+            else:
+                yield "没有待取消的操作"
+                return
+        
+        if self.command_engine and message.startswith("/"):
+            try:
+                ctx = ExecutionContext(
+                    user_id=chat_id,
+                    user_name="user",
+                    platform=platform,
+                    chat_id=chat_id,
+                    chat_type=chat_type,
+                    timestamp=__import__('datetime').datetime.now(),
+                    raw_message={"content": message},
+                    session_id=chat_id
+                )
+                
+                result = await self.command_engine.process(message, ctx)
+                
+                if result.is_command:
+                    if result.success:
+                        log_info("Agent", "Command executed (stream)", {"message": result.message[:100]})
+                        yield result.message
+                        return
+                    elif result.need_confirm:
+                        self._pending_confirms[chat_id] = (message, context)
+                        yield result.confirm_prompt or "需要确认"
+                        return
+                    else:
+                        yield result.message or "执行失败"
+                        return
+            except Exception as e:
+                log_error("Agent", "Command engine error", {"error": str(e)})
+                yield f"命令执行出错: {str(e)}"
+                return
+        
+        matched_skill = self.skill_manager.match_skill(message)
+        if matched_skill:
+            log_info("Agent", "Skill matched (stream)", {"skill": matched_skill.metadata.name})
+            result = await self._execute_skill(matched_skill, message, chat_id)
+            yield result
+            return
+        
+        async for chunk in self._run_llm_conversation_stream(message, context, chat_id):
+            yield chunk
+    
+    async def _run_llm_conversation_stream(self, message: str, context: list[str], chat_id: str):
+        enhanced_context = context.copy()
+        if self.user_location:
+            enhanced_context.append(f"用户当前位置坐标: {self.user_location}")
+        
+        await self.memory_manager.add_message(
+            chat_id=chat_id,
+            role="user",
+            content=message,
+            metadata={"context": enhanced_context}
+        )
+        
+        memory_context = await self.memory_manager.get_context(chat_id)
+        messages = self._build_messages_from_memory(memory_context, message, enhanced_context)
+        tool_definitions = self._get_tool_definitions()
+        
+        full_content = ""
+        
+        try:
+            if hasattr(self.llm, 'chat_stream'):
+                async for chunk in self.llm.chat_stream(
+                    messages=messages,
+                    tools=tool_definitions,
+                    use_tools=True
+                ):
+                    if chunk.content:
+                        delta_content = chunk.content
+                        if delta_content:
+                            full_content += delta_content
+                            yield delta_content
+                
+                if not full_content or full_content.strip() == "":
+                    full_content = "我已完成您的请求,请您进行检查."
+                    yield full_content
+            else:
+                response = await self.llm.chat_with_tool_execution(
+                    messages=messages,
+                    tools=tool_definitions,
+                    max_iterations=self.max_steps,
+                    tool_executor=self._execute_llm_tool
+                )
+                
+                content = response.content or ""
+                
+                if not content or content.strip() == "":
+                    content = "我已完成您的请求,请您进行检查."
+                
+                full_content = content
+                yield content
+            
+            await self.memory_manager.add_message(
+                chat_id=chat_id,
+                role="assistant",
+                content=full_content
+            )
+            
+            log_info("Agent", "Stream response completed", {"response_length": len(full_content)})
+            
+        except Exception as e:
+            log_error("Agent", "LLM stream conversation failed", {"error": str(e)})
+            yield f"对话处理出错: {str(e)}"
+    
     async def _execute_skill(self, skill, message: str, chat_id: str) -> str:
         try:
             log_info("Agent", "Executing skill", {"skill": skill.metadata.name, "message": message[:50]})
@@ -517,7 +689,6 @@ class AgentRunner:
             )
             
             content = response.content or ""
-            content = strip_markdown(content)
             
             if not content or content.strip() == "":
                 content = "我已完成您的请求,请您进行检查."
@@ -860,6 +1031,105 @@ class AgentRunner:
         except Exception as e:
             log_error("Agent", "Spa search failed", {"error": str(e)})
             return f"搜索洗浴按摩场所时出错: {str(e)}"
+    
+    async def _handle_cafe_command(self, message: str, chat_id: str) -> str:
+        if not self.amap_client:
+            return "高德地图服务未启用，请联系管理员配置API密钥。"
+        
+        if not self.user_location:
+            return "请先设置您的位置。发送 /设置位置 您的地址 来设置位置。"
+        
+        log_info("Agent", "Handling cafe command", {"location": self.user_location})
+        
+        try:
+            pois = await self.amap_client.search_cafes(self.user_location, radius=3000, limit=10)
+            
+            if not pois:
+                return "附近3公里内没有找到咖啡馆。"
+            
+            sorted_pois = sorted(
+                [p for p in pois if p.rating],
+                key=lambda x: x.rating or 0,
+                reverse=True
+            )[:8]
+            
+            if not sorted_pois:
+                sorted_pois = pois[:8]
+            
+            result_lines = ["☕ 附近咖啡馆推荐："]
+            result_lines.append("")
+            
+            for i, poi in enumerate(sorted_pois, 1):
+                result_lines.append(f"{i}. {poi.name}")
+                result_lines.append(f"   地址: {poi.address}")
+                if poi.distance:
+                    result_lines.append(f"   距离: {poi.distance:.0f}米")
+                if poi.rating:
+                    result_lines.append(f"   评分: {poi.rating:.1f}星")
+                if poi.cost:
+                    result_lines.append(f"   人均: {poi.cost:.0f}元")
+                if poi.tel:
+                    result_lines.append(f"   电话: {poi.tel}")
+                
+                tags = []
+                if poi.rating and poi.rating >= 4.5:
+                    tags.append("口碑极佳")
+                elif poi.rating and poi.rating >= 4.0:
+                    tags.append("评价不错")
+                if poi.cost:
+                    if poi.cost <= 20:
+                        tags.append("平价实惠")
+                    elif poi.cost <= 40:
+                        tags.append("价格适中")
+                    else:
+                        tags.append("精品咖啡")
+                
+                if tags:
+                    result_lines.append(f"   标签: {'，'.join(tags)}")
+                result_lines.append("")
+            
+            result = "\n".join(result_lines)
+            await self._save_conversation(chat_id, message, result)
+            return result
+            
+        except Exception as e:
+            log_error("Agent", "Cafe search failed", {"error": str(e)})
+            return f"搜索咖啡馆时出错: {str(e)}"
+    
+    async def _handle_daily_report_command(self, message: str, chat_id: str, use_llm: bool = False, force_regenerate: bool = False) -> str:
+        if not self.daily_report_service:
+            return "日报服务未启用，请联系管理员配置Tavily API密钥。"
+        
+        log_info("Agent", "Handling daily report command", {"chat_id": chat_id, "use_llm": use_llm, "force_regenerate": force_regenerate})
+        
+        try:
+            from pathlib import Path
+            template_path = Path(__file__).parent.parent.parent.parent / "AI日报.md"
+            output_dir = Path(__file__).parent.parent.parent.parent / "data" / "daily_reports"
+            
+            report, local_path, feishu_token = await self.daily_report_service.generate_and_upload_report(
+                use_llm=use_llm,
+                output_dir=str(output_dir),
+                template_path=str(template_path),
+                upload_to_feishu=True,
+                permission_user_id=chat_id,
+                force_regenerate=force_regenerate
+            )
+            
+            await self._save_conversation(chat_id, message, f"日报已生成: {report.date}")
+            
+            log_info("Agent", "Daily report generated", {
+                "date": report.date, 
+                "local_path": local_path,
+                "feishu_token": feishu_token,
+                "enhanced": use_llm
+            })
+            
+            return "📰 今日AI日报已生成，可以在云文档 -> 云盘 -> 我的文件夹\\AI日报 中查看"
+            
+        except Exception as e:
+            log_error("Agent", "Daily report generation failed", {"error": str(e)})
+            return f"生成日报时出错: {str(e)}"
     
     async def _save_conversation(self, chat_id: str, user_msg: str, assistant_msg: str):
         await self.memory_manager.add_message(
