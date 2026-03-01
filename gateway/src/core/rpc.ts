@@ -103,4 +103,85 @@ export class RpcClient {
       setTimeout(() => reject(new Error('Timeout')), 120000);
     });
   }
+
+  async *sendMessageStream(
+    content: string, 
+    context: string[], 
+    chatId?: string,
+    chatType?: 'private' | 'group',
+    platform?: string
+  ): AsyncGenerator<string, void, unknown> {
+    if (!this.ws || !this.isConnected) {
+      throw new Error('Not connected to Runner');
+    }
+
+    const requestId = Date.now().toString();
+    const request = {
+      jsonrpc: '2.0',
+      method: 'sendMessage',
+      params: { 
+        content, 
+        context, 
+        chat_id: chatId || 'default',
+        chat_type: chatType || 'private',
+        platform: platform || 'qq',
+        stream: true
+      },
+      id: requestId
+    };
+
+    this.ws.send(JSON.stringify(request));
+
+    let buffer = '';
+    let done = false;
+    let resolveNext: ((value: IteratorResult<string>) => void) | null = null;
+
+    const messageHandler = (data: Buffer) => {
+      buffer += data.toString();
+      
+      try {
+        const result = JSON.parse(buffer);
+        buffer = '';
+        
+        if (result.result?.type === 'done') {
+          done = true;
+          if (resolveNext) {
+            resolveNext({ value: undefined as any, done: true });
+          }
+        } else if (result.result?.type === 'chunk') {
+          if (resolveNext) {
+            resolveNext({ value: result.result.content, done: false });
+            resolveNext = null;
+          }
+        } else if (result.error) {
+          done = true;
+          if (resolveNext) {
+            resolveNext({ value: `Error: ${result.error.message}`, done: false });
+          }
+        }
+      } catch {
+      }
+    };
+
+    this.ws.on('message', messageHandler);
+
+    try {
+      while (!done) {
+        const value = await new Promise<string | null>((resolve) => {
+          resolveNext = (result) => {
+            if (result.done) {
+              resolve(null);
+            } else {
+              resolve(result.value);
+            }
+          };
+        });
+        
+        if (done || value === null) break;
+        if (value) yield value;
+      }
+    } finally {
+      this.ws.off('message', messageHandler);
+    }
+  }
 }

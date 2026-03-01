@@ -21,11 +21,31 @@ channels:
         keyword: ["/"]
       private:
         enabled: true
+  feishu:
+    enabled: true
+    appId: ""
+    appSecret: ""
+    domain: "feishu"
+    dailyReport:
+      enabled: true
+      targetUserId: ""
+      schedule: "0 8 * * *"
+      uploadToDrive: true
+      driveFolderPath: "我的文件夹/AI日报"
+      drivePermissionUserId: ""
+
+features:
+  streamOutput: true
+  messageReference: true
+  multiAgentRouting: true
 
 services:
   amap:
     enabled: true
     apiKey: ""
+  tavily:
+    enabled: true
+    api_key: ""
 
 memory:
   data_dir: "./data/memory"

@@ -30,12 +30,36 @@ export interface QQOfficialChannelConfig {
   trigger: QQTriggerConfig;
 }
 
+export interface FeishuDailyReportConfig {
+  enabled: boolean;
+  targetUserId: string;
+  schedule: string;
+}
+
+export interface FeishuChannelConfig {
+  enabled: boolean;
+  appId: string;
+  appSecret: string;
+  encryptKey?: string;
+  verificationToken?: string;
+  domain?: 'feishu' | 'lark';
+  dailyReport?: FeishuDailyReportConfig;
+}
+
+export interface FeaturesConfig {
+  streamOutput?: boolean;
+  messageReference?: boolean;
+  multiAgentRouting?: boolean;
+}
+
 export interface Config {
   gateway: GatewayConfig;
   runner: RunnerConfig;
   channels: {
     'qq-official': QQOfficialChannelConfig;
+    feishu?: FeishuChannelConfig;
   };
+  features?: FeaturesConfig;
 }
 
 export function loadConfig(): Config {
@@ -43,7 +67,7 @@ export function loadConfig(): Config {
   const content = fs.readFileSync(configPath, 'utf-8');
   const config = YAML.parse(content) as Config;
 
-  // 从环境变量覆盖敏感配置
+  // 从环境变量覆盖QQ配置
   const envAppId = process.env.QQ_OFFICIAL_APP_ID;
   const envAppSecret = process.env.QQ_OFFICIAL_APP_SECRET;
 
@@ -52,6 +76,17 @@ export function loadConfig(): Config {
   }
   if (envAppSecret) {
     config.channels['qq-official'].appSecret = envAppSecret;
+  }
+
+  // 从环境变量覆盖飞书配置
+  const envFeishuAppId = process.env.FEISHU_APP_ID;
+  const envFeishuAppSecret = process.env.FEISHU_APP_SECRET;
+
+  if (envFeishuAppId && config.channels.feishu) {
+    config.channels.feishu.appId = envFeishuAppId;
+  }
+  if (envFeishuAppSecret && config.channels.feishu) {
+    config.channels.feishu.appSecret = envFeishuAppSecret;
   }
 
   return config;

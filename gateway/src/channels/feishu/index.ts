@@ -16,6 +16,7 @@ export class FeishuChannel {
   private client: FeishuClient;
   private config: FeishuConfig;
   private messageHandler: ((msg: UnifiedMessage) => void) | null = null;
+  private lastSentMessages: Map<string, { messageId: string; content: string; timestamp: number }> = new Map();
 
   constructor(config: FeishuConfig) {
     this.config = config;
@@ -25,6 +26,11 @@ export class FeishuChannel {
   async connect(): Promise<void> {
     await this.client.connect();
     this.client.on('message', (event: FeishuMessageEvent) => {
+      logInfo('FeishuChannel', 'Event received in channel', {
+        messageId: event.message_id,
+        chatType: event.chat_type,
+        msgType: event.msg_type,
+      });
       const unified = this.normalize(event);
       if (this.messageHandler) {
         this.messageHandler(unified);
@@ -45,18 +51,33 @@ export class FeishuChannel {
   async sendMessage(
     targetId: string, 
     targetType: 'private' | 'group', 
-    content: string
+    content: string,
+    replyTo?: string
   ): Promise<string | null> {
     if (content === '/help' || content === '/帮助') {
       content = HELP_TEXT;
     }
 
     try {
+      let messageId: string | null;
+      
       if (targetType === 'private') {
-        return await this.client.sendPrivateMessage(targetId, content);
+        messageId = await this.client.sendPrivateMessage(targetId, content, replyTo);
       } else {
-        return await this.client.sendGroupMessage(targetId, content);
+        messageId = await this.client.sendGroupMessage(targetId, content, replyTo);
       }
+      
+      if (messageId) {
+        this.lastSentMessages.set(targetId, {
+          messageId,
+          content,
+          timestamp: Date.now()
+        });
+        
+        this._cleanupOldMessages();
+      }
+      
+      return messageId;
     } catch (error) {
       logError('FeishuChannel', 'Failed to send message', { 
         error: String(error),
@@ -64,6 +85,30 @@ export class FeishuChannel {
         targetType 
       });
       return null;
+    }
+  }
+
+  async sendMessageWithReference(
+    targetId: string,
+    targetType: 'private' | 'group',
+    content: string,
+    referenceMessageId?: string
+  ): Promise<string | null> {
+    return await this.sendMessage(targetId, targetType, content, referenceMessageId);
+  }
+
+  getLastSentMessage(targetId: string): { messageId: string; content: string; timestamp: number } | undefined {
+    return this.lastSentMessages.get(targetId);
+  }
+
+  private _cleanupOldMessages(): void {
+    const maxAge = 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    
+    for (const [key, value] of this.lastSentMessages.entries()) {
+      if (now - value.timestamp > maxAge) {
+        this.lastSentMessages.delete(key);
+      }
     }
   }
 
