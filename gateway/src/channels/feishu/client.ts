@@ -100,6 +100,13 @@ export class FeishuClient extends EventEmitter {
         this.handleMessage(data);
         return {};
       },
+      'card.action.trigger': async (data: any) => {
+        logInfo('FeishuClient', 'Card action triggered', {
+          raw_data: JSON.stringify(data).substring(0, 500)
+        });
+        this.handleCardAction(data);
+        return {};
+      },
     });
 
     const domain = this.config.domain === 'lark' 
@@ -122,6 +129,34 @@ export class FeishuClient extends EventEmitter {
       });
       throw error;
     }
+  }
+
+  private handleCardAction(data: any): void {
+    // action_id 可能在 action.action_id 或 action.value.action_id 中
+    const actionId = data.action?.action_id || data.action?.value?.action_id || '';
+    const actionValue = data.action?.value || {};
+    // open_id 在 operator 对象中
+    const openId = data.open_id || data.operator?.open_id || '';
+    
+    const cardEvent = {
+      type: 'card.action.trigger',
+      token: data.token || '',
+      action: {
+        value: actionValue,
+        action_id: actionId,
+      },
+      open_message_id: data.open_message_id || '',
+      open_id: openId,
+      tenant_key: data.tenant_key || '',
+    };
+    
+    logInfo('FeishuClient', 'Card action parsed', {
+      action_id: actionId,
+      open_id: openId,
+      value: JSON.stringify(actionValue).substring(0, 200)
+    });
+    
+    this.emit('card_action', cardEvent);
   }
 
   private handleMessage(data: any): void {
@@ -453,27 +488,15 @@ export class FeishuClient extends EventEmitter {
   async sendCardMessage(
     receiveId: string,
     receiveIdType: 'open_id' | 'chat_id',
-    title: string,
-    elements: any[]
+    cardContent: any
   ): Promise<string | null> {
     try {
-      const card = {
-        type: 'template',
-        data: {
-          template_id: 'AAqkqwKJp',
-          template_variable: {
-            title: title,
-            elements: elements
-          }
-        }
-      };
-
       const response = await axios.post(
         `${this.baseUrl}/im/v1/messages?receive_id_type=${receiveIdType}`,
         {
           receive_id: receiveId,
           msg_type: 'interactive',
-          content: JSON.stringify(card),
+          content: JSON.stringify(cardContent),
         },
         {
           headers: {
@@ -490,6 +513,11 @@ export class FeishuClient extends EventEmitter {
         });
         return null;
       }
+
+      logInfo('FeishuClient', 'Card message sent', { 
+        receiveId, 
+        messageId: response.data.data?.message_id 
+      });
 
       return response.data.data?.message_id || null;
     } catch (error) {

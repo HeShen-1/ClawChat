@@ -85,3 +85,45 @@ export interface UnifiedMessage {
   raw: any;
   timestamp: number;
 }
+
+export interface CardAction {
+  type: 'button' | 'select_static' | 'select_person';
+  text: string;
+  action_id: string;
+  value?: Record<string, any>;
+  style?: 'primary' | 'default' | 'danger';
+}
+
+export interface CardConfig {
+  type: 'chat' | 'guide' | 'notification';
+  title: string;
+  content: string;
+  actions: CardAction[];
+  metadata?: Record<string, any>;
+}
+
+export interface CardCallbackEvent {
+  type: 'card.action.trigger';
+  token: string;
+  action: {
+    value: Record<string, any>;
+    action_id: string;
+  };
+  open_message_id: string;
+  open_id: string;
+  tenant_key: string;
+}
+
+export interface CardCallbackResponse {
+  code: number;
+  msg: string;
+  data?: {
+    message_id: string;
+  };
+}
+
+export interface FeishuCardConfig {
+  enabled: boolean;
+  path: string;
+  port: number;
+}

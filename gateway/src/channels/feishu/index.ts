@@ -1,6 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
 import { FeishuClient } from './client.js';
-import { FeishuConfig, FeishuMessageEvent, UnifiedMessage } from './types.js';
+import { FeishuConfig, FeishuMessageEvent, UnifiedMessage, CardCallbackEvent } from './types.js';
 import { logInfo, logError } from '../../utils/logger.js';
 
 const HELP_TEXT = `🤖 ClawChat AI助手
@@ -16,6 +16,7 @@ export class FeishuChannel {
   private client: FeishuClient;
   private config: FeishuConfig;
   private messageHandler: ((msg: UnifiedMessage) => void) | null = null;
+  private cardActionHandler: ((event: CardCallbackEvent) => void) | null = null;
   private lastSentMessages: Map<string, { messageId: string; content: string; timestamp: number }> = new Map();
 
   constructor(config: FeishuConfig) {
@@ -36,6 +37,15 @@ export class FeishuChannel {
         this.messageHandler(unified);
       }
     });
+    this.client.on('card_action', (event: CardCallbackEvent) => {
+      logInfo('FeishuChannel', 'Card action received in channel', {
+        action_id: event.action.action_id,
+        open_id: event.open_id,
+      });
+      if (this.cardActionHandler) {
+        this.cardActionHandler(event);
+      }
+    });
     logInfo('FeishuChannel', 'Channel connected');
   }
 
@@ -46,6 +56,10 @@ export class FeishuChannel {
 
   onMessage(handler: (msg: UnifiedMessage) => void): void {
     this.messageHandler = handler;
+  }
+
+  onCardAction(handler: (event: CardCallbackEvent) => void): void {
+    this.cardActionHandler = handler;
   }
 
   async sendMessage(
@@ -174,6 +188,37 @@ export class FeishuChannel {
 
     const content = lines.join('\n');
     return await this.sendMessage(targetId, targetType, content);
+  }
+
+  async sendInteractiveCard(
+    targetId: string,
+    targetType: 'private' | 'group',
+    cardContent: any
+  ): Promise<string | null> {
+    try {
+      const receiveIdType = targetType === 'private' ? 'open_id' : 'chat_id';
+      
+      const response = await this.client.sendCardMessage(
+        targetId,
+        receiveIdType,
+        cardContent
+      );
+      
+      if (response) {
+        logInfo('FeishuChannel', 'Interactive card sent', {
+          targetId,
+          targetType
+        });
+      }
+      
+      return response;
+    } catch (error) {
+      logError('FeishuChannel', 'Failed to send interactive card', {
+        error: String(error),
+        targetId
+      });
+      return null;
+    }
   }
 
   private normalize(event: FeishuMessageEvent): UnifiedMessage {

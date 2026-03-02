@@ -36,6 +36,12 @@ export interface FeishuDailyReportConfig {
   schedule: string;
 }
 
+export interface FeishuCardCallbackConfig {
+  enabled: boolean;
+  path: string;
+  port: number;
+}
+
 export interface FeishuChannelConfig {
   enabled: boolean;
   appId: string;
@@ -44,6 +50,7 @@ export interface FeishuChannelConfig {
   verificationToken?: string;
   domain?: 'feishu' | 'lark';
   dailyReport?: FeishuDailyReportConfig;
+  cardCallback?: FeishuCardCallbackConfig;
 }
 
 export interface FeaturesConfig {
