@@ -19,12 +19,12 @@ class TavilySearchTool(BaseTool):
     def schema(self) -> ToolSchema:
         return ToolSchema(
             name="tavily_search",
-            description="使用Tavily搜索AI领域的最新资讯和热点事件。参数: query - 搜索关键词, max_results - 最大结果数(默认5)",
+            description="网络搜索工具，用于查询各类实时信息、新闻、技术文档等。当用户询问需要最新信息的问题时使用此工具。",
             parameters=[
                 ToolParameter(
                     name="query",
                     type="string",
-                    description="搜索关键词，如'AI news', '人工智能热点', 'GPT最新动态'"
+                    description="搜索关键词，简洁准确，不要添加'最新'、'2024'等时效性词汇"
                 ),
                 ToolParameter(
                     name="max_results",

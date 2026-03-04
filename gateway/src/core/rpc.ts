@@ -1,4 +1,5 @@
 import WebSocket from 'ws';
+import { logInfo, logError, logDebug } from '../utils/logger.js';
 
 export class RpcClient {
   private ws: WebSocket | null = null;
@@ -26,7 +27,7 @@ export class RpcClient {
     this.ws.on('open', () => {
       this.isConnected = true;
       this.reconnectAttempts = 0;
-      console.log(`[RpcClient] Connected to Runner at ${this.host}:${this.port}`);
+      logInfo('RpcClient', 'Connected to Runner', { host: this.host, port: this.port });
       resolve();
     });
     
@@ -35,7 +36,11 @@ export class RpcClient {
       if (this.reconnectAttempts < this.maxReconnectAttempts) {
         this.reconnectAttempts++;
         const delay = this.reconnectDelay * Math.pow(2, this.reconnectAttempts - 1);
-        console.log(`[RpcClient] Connection failed, retrying in ${delay}ms (attempt ${this.reconnectAttempts}/${this.maxReconnectAttempts})`);
+        logInfo('RpcClient', 'Connection failed, retrying', { 
+          delay, 
+          attempt: this.reconnectAttempts, 
+          maxAttempts: this.maxReconnectAttempts 
+        });
         setTimeout(() => this.doConnect(resolve, reject), delay);
       } else {
         reject(new Error(`Failed to connect after ${this.maxReconnectAttempts} attempts: ${error.message}`));
@@ -44,7 +49,7 @@ export class RpcClient {
     
     this.ws.on('close', () => {
       this.isConnected = false;
-      console.log('[RpcClient] Connection closed, attempting to reconnect...');
+      logInfo('RpcClient', 'Connection closed, attempting to reconnect');
       this.scheduleReconnect();
     });
   }
@@ -55,7 +60,7 @@ export class RpcClient {
       const delay = this.reconnectDelay * Math.pow(2, this.reconnectAttempts - 1);
       setTimeout(() => {
         this.connect().catch(err => {
-          console.error('[RpcClient] Reconnect failed:', err.message);
+          logError('RpcClient', 'Reconnect failed', { error: err.message });
         });
       }, delay);
     }
@@ -66,14 +71,15 @@ export class RpcClient {
     context: string[], 
     chatId?: string,
     chatType?: 'private' | 'group',
-    platform?: string
+    platform?: string,
+    sender?: { id: string; name: string; unionId?: string; staffId?: string }
   ): Promise<string> {
     if (!this.ws || !this.isConnected) {
       throw new Error('Not connected to Runner');
     }
 
     return new Promise((resolve, reject) => {
-      const request = {
+      const request: any = {
         jsonrpc: '2.0',
         method: 'sendMessage',
         params: { 
@@ -85,6 +91,10 @@ export class RpcClient {
         },
         id: Date.now().toString()
       };
+      
+      if (sender) {
+        request.params.sender = sender;
+      }
 
       this.ws!.send(JSON.stringify(request));
       
@@ -109,14 +119,15 @@ export class RpcClient {
     context: string[], 
     chatId?: string,
     chatType?: 'private' | 'group',
-    platform?: string
+    platform?: string,
+    sender?: { id: string; name: string; unionId?: string; staffId?: string }
   ): AsyncGenerator<string, void, unknown> {
     if (!this.ws || !this.isConnected) {
       throw new Error('Not connected to Runner');
     }
 
     const requestId = Date.now().toString();
-    const request = {
+    const request: any = {
       jsonrpc: '2.0',
       method: 'sendMessage',
       params: { 
@@ -129,37 +140,40 @@ export class RpcClient {
       },
       id: requestId
     };
+    
+    if (sender) {
+      request.params.sender = sender;
+    }
 
+    logDebug('RpcClient', 'Sending stream request', { requestId, content_preview: content.substring(0, 50) });
     this.ws.send(JSON.stringify(request));
 
-    let buffer = '';
+    const pendingChunks: string[] = [];
     let done = false;
-    let resolveNext: ((value: IteratorResult<string>) => void) | null = null;
+    let error: string | null = null;
 
     const messageHandler = (data: Buffer) => {
-      buffer += data.toString();
-      
       try {
-        const result = JSON.parse(buffer);
-        buffer = '';
+        const result = JSON.parse(data.toString());
+        
+        if (result.id && result.id !== requestId) {
+          return;
+        }
         
         if (result.result?.type === 'done') {
           done = true;
-          if (resolveNext) {
-            resolveNext({ value: undefined as any, done: true });
-          }
+          logDebug('RpcClient', 'Stream done', { requestId });
         } else if (result.result?.type === 'chunk') {
-          if (resolveNext) {
-            resolveNext({ value: result.result.content, done: false });
-            resolveNext = null;
-          }
+          pendingChunks.push(result.result.content);
         } else if (result.error) {
+          error = result.error.message || String(result.error);
           done = true;
-          if (resolveNext) {
-            resolveNext({ value: `Error: ${result.error.message}`, done: false });
-          }
+          logError('RpcClient', 'Stream error', { requestId, error });
+        } else if (result.result?.content) {
+          pendingChunks.push(result.result.content);
         }
-      } catch {
+      } catch (e) {
+        logError('RpcClient', 'Parse error', { error: String(e), data: data.toString().substring(0, 100) });
       }
     };
 
@@ -167,19 +181,26 @@ export class RpcClient {
 
     try {
       while (!done) {
-        const value = await new Promise<string | null>((resolve) => {
-          resolveNext = (result) => {
-            if (result.done) {
-              resolve(null);
-            } else {
-              resolve(result.value);
-            }
-          };
-        });
+        while (pendingChunks.length > 0) {
+          const chunk = pendingChunks.shift()!;
+          if (chunk) yield chunk;
+        }
         
-        if (done || value === null) break;
-        if (value) yield value;
+        if (!done) {
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
       }
+      
+      while (pendingChunks.length > 0) {
+        const chunk = pendingChunks.shift()!;
+        if (chunk) yield chunk;
+      }
+      
+      if (error) {
+        yield `Error: ${error}`;
+      }
+      
+      logDebug('RpcClient', 'Stream completed', { requestId });
     } finally {
       this.ws.off('message', messageHandler);
     }

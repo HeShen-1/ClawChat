@@ -3,15 +3,6 @@ import { FeishuClient } from './client.js';
 import { FeishuConfig, FeishuMessageEvent, UnifiedMessage, CardCallbackEvent } from './types.js';
 import { logInfo, logError } from '../../utils/logger.js';
 
-const HELP_TEXT = `🤖 ClawChat AI助手
-
-可用指令：
-/help - 显示帮助信息
-/status - 查看系统状态
-/daily - 手动触发日报
-
-💡 提示：直接发送消息即可与我对话`;
-
 export class FeishuChannel {
   private client: FeishuClient;
   private config: FeishuConfig;
@@ -68,10 +59,6 @@ export class FeishuChannel {
     content: string,
     replyTo?: string
   ): Promise<string | null> {
-    if (content === '/help' || content === '/帮助') {
-      content = HELP_TEXT;
-    }
-
     try {
       let messageId: string | null;
       

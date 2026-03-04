@@ -116,6 +116,76 @@ class LLMGateway:
             content="Max tool iterations reached",
             finish_reason=None
         )
+    
+    async def chat_stream_with_tool_execution(
+        self,
+        messages: list,
+        tool_executor: Callable[[str, dict], Awaitable[Any]],
+        max_iterations: int = 5,
+        **kwargs
+    ) -> AsyncIterator[LLMResponse]:
+        iteration = 0
+        current_messages = list(messages)
+        
+        while iteration < max_iterations:
+            has_tool_calls = False
+            accumulated_content = ""
+            last_tool_calls = []
+            
+            async for chunk in self.chat_stream(current_messages, **kwargs):
+                if chunk.tool_calls:
+                    last_tool_calls = chunk.tool_calls
+                    has_tool_calls = True
+                
+                if chunk.content:
+                    accumulated_content += chunk.content
+                    yield chunk
+            
+            if not has_tool_calls:
+                return
+            
+            if accumulated_content:
+                current_messages.append({
+                    "role": "assistant",
+                    "content": accumulated_content,
+                    "tool_calls": [{
+                        "id": tc.id,
+                        "type": "function",
+                        "function": {
+                            "name": tc.name,
+                            "arguments": str(tc.arguments)
+                        }
+                    } for tc in last_tool_calls]
+                })
+            else:
+                current_messages.append({
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [{
+                        "id": tc.id,
+                        "type": "function",
+                        "function": {
+                            "name": tc.name,
+                            "arguments": str(tc.arguments)
+                        }
+                    } for tc in last_tool_calls]
+                })
+            
+            for tool_call in last_tool_calls:
+                try:
+                    tool_result = await tool_executor(tool_call.name, tool_call.arguments)
+                except Exception as e:
+                    tool_result = f"Error executing {tool_call.name}: {str(e)}"
+                
+                current_messages.append({
+                    "role": "tool",
+                    "tool_call_id": tool_call.id,
+                    "content": str(tool_result)
+                })
+            
+            iteration += 1
+        
+        yield LLMResponse(content="Max tool iterations reached", finish_reason=None)
 
 
 __all__ = ["LLMGateway"]

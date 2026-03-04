@@ -51,6 +51,8 @@ class DeepSeekProvider(BaseProvider):
         payload = self._build_payload(messages, tools, kwargs)
         payload["stream"] = True
         
+        tool_calls_accumulator = {}
+        
         async with aiohttp.ClientSession() as session:
             async with session.post(
                 self.endpoint,
@@ -65,7 +67,7 @@ class DeepSeekProvider(BaseProvider):
                     if line.startswith("data: "):
                         try:
                             data = json.loads(line[6:])
-                            chunk = self._parse_stream_chunk(data)
+                            chunk = self._parse_stream_chunk(data, tool_calls_accumulator)
                             if chunk:
                                 yield chunk
                         except json.JSONDecodeError:
@@ -120,20 +122,67 @@ class DeepSeekProvider(BaseProvider):
             raw_response=result
         )
     
-    def _parse_stream_chunk(self, data: dict) -> Optional[LLMResponse]:
+    def _parse_stream_chunk(self, data: dict, tool_calls_accumulator: dict) -> Optional[LLMResponse]:
         choices = data.get("choices", [])
         if not choices:
             return None
         
         delta = choices[0].get("delta", {})
+        finish_reason = choices[0].get("finish_reason")
+        
         content = delta.get("content", "")
+        
+        if "tool_calls" in delta:
+            for tc in delta["tool_calls"]:
+                idx = tc.get("index", 0)
+                if idx not in tool_calls_accumulator:
+                    tool_calls_accumulator[idx] = {
+                        "id": tc.get("id", ""),
+                        "name": "",
+                        "arguments": ""
+                    }
+                
+                if tc.get("id"):
+                    tool_calls_accumulator[idx]["id"] = tc["id"]
+                
+                if "function" in tc:
+                    func = tc["function"]
+                    if func.get("name"):
+                        tool_calls_accumulator[idx]["name"] = func["name"]
+                    if func.get("arguments"):
+                        tool_calls_accumulator[idx]["arguments"] += func["arguments"]
+        
+        finish_reason_enum = FinishReason.STOP
+        if finish_reason == "tool_calls":
+            finish_reason_enum = FinishReason.TOOL_CALLS
+        elif finish_reason == "length":
+            finish_reason_enum = FinishReason.LENGTH
+        
+        if finish_reason == "tool_calls":
+            tool_calls = []
+            for idx in sorted(tool_calls_accumulator.keys()):
+                tc_data = tool_calls_accumulator[idx]
+                try:
+                    args = json.loads(tc_data["arguments"]) if tc_data["arguments"] else {}
+                except json.JSONDecodeError:
+                    args = {}
+                tool_calls.append(ToolCall(
+                    id=tc_data["id"],
+                    name=tc_data["name"],
+                    arguments=args
+                ))
+            return LLMResponse(
+                content=content,
+                tool_calls=tool_calls,
+                finish_reason=finish_reason_enum
+            )
         
         if not content:
             return None
         
         return LLMResponse(
             content=content,
-            finish_reason=FinishReason.STOP
+            finish_reason=finish_reason_enum
         )
 
 

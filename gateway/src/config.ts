@@ -59,12 +59,43 @@ export interface FeaturesConfig {
   multiAgentRouting?: boolean;
 }
 
+export interface DingtalkTriggerConfig {
+  group: {
+    at: boolean;
+    keyword: string[];
+    prefix: string[];
+  };
+  private: {
+    enabled: boolean;
+  };
+}
+
+export interface DingtalkDriveConfig {
+  enabled: boolean;
+  folderName: string;
+}
+
+export interface DingtalkChannelConfig {
+  enabled: boolean;
+  clientId: string;
+  clientSecret: string;
+  robotCode?: string;
+  corpId?: string;
+  agentId?: string;
+  trigger: DingtalkTriggerConfig;
+  messageType?: 'markdown' | 'card';
+  cardTemplateId?: string;
+  cardTemplateKey?: string;
+  drive?: DingtalkDriveConfig;
+}
+
 export interface Config {
   gateway: GatewayConfig;
   runner: RunnerConfig;
   channels: {
     'qq-official': QQOfficialChannelConfig;
     feishu?: FeishuChannelConfig;
+    dingtalk?: DingtalkChannelConfig;
   };
   features?: FeaturesConfig;
 }
@@ -94,6 +125,21 @@ export function loadConfig(): Config {
   }
   if (envFeishuAppSecret && config.channels.feishu) {
     config.channels.feishu.appSecret = envFeishuAppSecret;
+  }
+
+  // 从环境变量覆盖钉钉配置
+  const envDingtalkClientId = process.env.DINGTALK_CLIENT_ID;
+  const envDingtalkClientSecret = process.env.DINGTALK_CLIENT_SECRET;
+  const envDingtalkRobotCode = process.env.DINGTALK_ROBOT_CODE;
+
+  if (envDingtalkClientId && config.channels.dingtalk) {
+    config.channels.dingtalk.clientId = envDingtalkClientId;
+  }
+  if (envDingtalkClientSecret && config.channels.dingtalk) {
+    config.channels.dingtalk.clientSecret = envDingtalkClientSecret;
+  }
+  if (envDingtalkRobotCode && config.channels.dingtalk) {
+    config.channels.dingtalk.robotCode = envDingtalkRobotCode;
   }
 
   return config;

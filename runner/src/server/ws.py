@@ -49,6 +49,7 @@ class RunnerServer:
         params = message.get("params", {})
         msg_id = message.get("id")
         stream = params.get("stream", False)
+        sender = params.get("sender")
         
         log_info("Runner", "Request received", {"method": method, "id": msg_id, "stream": stream})
         
@@ -60,18 +61,20 @@ class RunnerServer:
                 "content_preview": content + "..." if len(params.get("content", "")) > 100 else content,
                 "chat_type": chat_type,
                 "platform": platform,
-                "stream": stream
+                "stream": stream,
+                "has_sender": sender is not None
             })
             
             if stream:
-                await self._handle_streaming_message(params, websocket, msg_id)
+                await self._handle_streaming_message(params, websocket, msg_id, sender)
             else:
                 result = await self.runner.run(
                     params.get("content", ""),
                     params.get("context", []),
                     chat_id=params.get("chat_id", "default"),
                     chat_type=chat_type,
-                    platform=platform
+                    platform=platform,
+                    sender=sender
                 )
                 
                 response = {
@@ -83,7 +86,7 @@ class RunnerServer:
                 log_info("Runner", "Response sent", {"id": msg_id, "result_length": len(result)})
                 await websocket.send(json.dumps(response))
     
-    async def _handle_streaming_message(self, params: dict, websocket, msg_id: str):
+    async def _handle_streaming_message(self, params: dict, websocket, msg_id: str, sender: dict = None):
         chat_type = params.get("chat_type", "private")
         platform = params.get("platform", "qq")
         
@@ -93,7 +96,8 @@ class RunnerServer:
                 params.get("context", []),
                 chat_id=params.get("chat_id", "default"),
                 chat_type=chat_type,
-                platform=platform
+                platform=platform,
+                sender=sender
             ):
                 response = {
                     "jsonrpc": "2.0",

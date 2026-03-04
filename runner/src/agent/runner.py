@@ -6,7 +6,7 @@ from ..tools import ToolRegistry, ToolExecutor
 from ..memory import MemoryManager, create_memory_manager
 from ..skills import SkillManager, create_skill_manager
 from .prompts import build_prompt, strip_markdown, SYSTEM_PROMPT, get_prompt_manager
-from ..utils import log_info, log_error
+from ..utils import log_info, log_error, log_warn
 from ..services.amap import AmapClient
 from ..services.internet_cafe import InternetCafeService
 from ..services.spa import SpaService
@@ -170,7 +170,7 @@ class AgentRunner:
         
         self.command_engine.register_command(CommandDefinition(
             name="电池状态",
-            aliases=["battery"],
+            aliases=["battery", "电量"],
             description="查看电池状态",
             category=CommandCategory.INFO,
             handler=lambda **kwargs: self._handle_battery_status()
@@ -275,7 +275,7 @@ class AgentRunner:
             aliases=["daily", "ai日报", "今日AI"],
             description="获取今日AI日报（AI增强版，约30-60秒，使用LLM深度分析）",
             category=CommandCategory.CUSTOM,
-            handler=lambda context, **kwargs: self._handle_daily_report_cmd(context.chat_id, use_llm=True),
+            handler=lambda context, **kwargs: self._handle_daily_report_cmd(context),
             timeout=120
         ))
     
@@ -410,28 +410,102 @@ class AgentRunner:
     async def _handle_help_cmd(self) -> str:
         return self.command_engine.get_help()
     
-    async def _handle_daily_report_cmd(self, chat_id: str, use_llm: bool = False, force_regenerate: bool = False) -> str:
-        command = "/日报增强" if use_llm else "/日报"
-        return await self._handle_daily_report_command(command, chat_id, use_llm, force_regenerate)
+    async def _handle_daily_report_cmd(self, context, use_llm: bool = True, force_regenerate: bool = False) -> str:
+        if not self.daily_report_service:
+            return "日报服务未启用，请联系管理员配置Tavily API密钥。"
+        
+        chat_id = context.chat_id
+        platform = context.platform
+        
+        log_info("Agent", "Handling daily report command", {"chat_id": chat_id, "platform": platform, "use_llm": use_llm, "force_regenerate": force_regenerate})
+        
+        try:
+            from pathlib import Path
+            template_path = Path(__file__).parent.parent.parent.parent / "AI日报.md"
+            output_dir = Path(__file__).parent.parent.parent.parent / "data" / "daily_reports"
+            
+            upload_to_feishu = platform == 'feishu'
+            upload_to_dingtalk = platform == 'dingtalk'
+            
+            report, local_path, feishu_token = await self.daily_report_service.generate_and_upload_report(
+                use_llm=use_llm,
+                output_dir=str(output_dir),
+                template_path=str(template_path),
+                upload_to_feishu=upload_to_feishu,
+                permission_user_id=chat_id,
+                force_regenerate=force_regenerate
+            )
+            
+            dingtalk_result = None
+            if upload_to_dingtalk:
+                user_id = None
+                if hasattr(self, '_current_sender') and self._current_sender:
+                    user_id = self._current_sender.get('staffId') or self._current_sender.get('unionId')
+                    log_info("Agent", "Got user ID from sender", {"staffId": self._current_sender.get('staffId'), "unionId": self._current_sender.get('unionId'), "using": user_id})
+                
+                if not user_id:
+                    log_warn("Agent", "No staffId/unionId found in sender, falling back to chat_id", {"chat_id": chat_id})
+                    user_id = chat_id
+                
+                dingtalk_result = await self.daily_report_service.upload_report_to_dingtalk(
+                    report,
+                    union_id=user_id,
+                    template_path=str(template_path),
+                    folder_name="AI日报"
+                )
+                
+                log_info("Agent", "Dingtalk upload result", {"result": dingtalk_result})
+            
+            await self._save_conversation(chat_id, "/日报", f"日报已生成: {report.date}")
+            
+            log_info("Agent", "Daily report generated", {
+                "date": report.date, 
+                "local_path": local_path,
+                "feishu_token": feishu_token,
+                "dingtalk_result": dingtalk_result,
+                "enhanced": use_llm,
+                "platform": platform
+            })
+            
+            if platform == 'dingtalk':
+                if dingtalk_result and dingtalk_result.get("success"):
+                    return "📰 今日AI日报已生成，可以在 钉盘 -> 我的文件\\AI日报 中查看"
+                elif dingtalk_result:
+                    return f"📰 今日AI日报已生成本地文件，但上传钉盘失败: {dingtalk_result.get('error', '未知错误')}"
+                else:
+                    return "📰 今日AI日报已生成本地文件"
+            elif platform == 'feishu':
+                return "📰 今日AI日报已生成，可以在云文档 -> 云盘 -> 我的文件夹\\AI日报 中查看"
+            else:
+                return f"📰 今日AI日报已生成 ({report.date})"
+            
+        except Exception as e:
+            log_error("Agent", "Daily report generation failed", {"error": str(e)})
+            return f"生成日报时出错: {str(e)}"
     
     def set_user_location(self, location: str):
         self.user_location = location
         log_info("Agent", "User location set", {"location": location})
     
     async def run(
-        self, 
-        message: str, 
-        context: list[str], 
+        self,
+        message: str,
+        context: list[str],
         chat_id: str = "default",
         chat_type: str = "private",
-        platform: str = "qq"
+        platform: str = "qq",
+        sender: dict = None
     ) -> str:
         log_info("Agent", "Processing message", {
-            "message_length": len(message), 
+            "message_length": len(message),
             "chat_id": chat_id,
             "chat_type": chat_type,
-            "platform": platform
+            "platform": platform,
+            "has_sender": sender is not None
         })
+        
+        # 保存 sender 信息供后续使用
+        self._current_sender = sender
         
         self.init_pc_control_services()
         
@@ -482,24 +556,29 @@ class AgentRunner:
             log_info("Agent", "Skill matched", {"skill": matched_skill.metadata.name})
             return await self._execute_skill(matched_skill, message, chat_id)
         
-        return await self._run_llm_conversation(message, context, chat_id)
+        return await self._run_llm_conversation(message, context, chat_id, chat_type)
     
     async def run_stream(
-        self, 
-        message: str, 
-        context: list[str], 
+        self,
+        message: str,
+        context: list[str],
         chat_id: str = "default",
         chat_type: str = "private",
-        platform: str = "qq"
+        platform: str = "qq",
+        sender: dict = None
     ):
         from typing import AsyncIterator
-        
+
         log_info("Agent", "Processing message (stream)", {
-            "message_length": len(message), 
+            "message_length": len(message),
             "chat_id": chat_id,
             "chat_type": chat_type,
-            "platform": platform
+            "platform": platform,
+            "has_sender": sender is not None
         })
+
+        # 保存 sender 信息供后续使用
+        self._current_sender = sender
         
         self.init_pc_control_services()
         
@@ -561,64 +640,38 @@ class AgentRunner:
             yield result
             return
         
-        async for chunk in self._run_llm_conversation_stream(message, context, chat_id):
+        async for chunk in self._run_llm_conversation_stream(message, context, chat_id, chat_type):
             yield chunk
     
-    async def _run_llm_conversation_stream(self, message: str, context: list[str], chat_id: str):
+    async def _run_llm_conversation_stream(self, message: str, context: list[str], chat_id: str, chat_type: str = "private"):
         enhanced_context = context.copy()
         if self.user_location:
             enhanced_context.append(f"用户当前位置坐标: {self.user_location}")
         
-        await self.memory_manager.add_message(
-            chat_id=chat_id,
-            role="user",
-            content=message,
-            metadata={"context": enhanced_context}
+        memory_context = await self.memory_manager.get_context(
+            chat_id, 
+            message, 
+            chat_type=chat_type
         )
-        
-        memory_context = await self.memory_manager.get_context(chat_id)
         messages = self._build_messages_from_memory(memory_context, message, enhanced_context)
         tool_definitions = self._get_tool_definitions()
         
         full_content = ""
         
         try:
-            if hasattr(self.llm, 'chat_stream'):
-                async for chunk in self.llm.chat_stream(
-                    messages=messages,
-                    tools=tool_definitions,
-                    use_tools=True
-                ):
-                    if chunk.content:
-                        delta_content = chunk.content
-                        if delta_content:
-                            full_content += delta_content
-                            yield delta_content
-                
-                if not full_content or full_content.strip() == "":
-                    full_content = "我已完成您的请求,请您进行检查."
-                    yield full_content
-            else:
-                response = await self.llm.chat_with_tool_execution(
-                    messages=messages,
-                    tools=tool_definitions,
-                    max_iterations=self.max_steps,
-                    tool_executor=self._execute_llm_tool
-                )
-                
-                content = response.content or ""
-                
-                if not content or content.strip() == "":
-                    content = "我已完成您的请求,请您进行检查."
-                
-                full_content = content
-                yield content
+            async for chunk in self.llm.chat_stream_with_tool_execution(
+                messages=messages,
+                tools=tool_definitions,
+                max_iterations=self.max_steps,
+                tool_executor=self._execute_llm_tool
+            ):
+                if chunk.content:
+                    full_content += chunk.content
+                    yield chunk.content
             
-            await self.memory_manager.add_message(
-                chat_id=chat_id,
-                role="assistant",
-                content=full_content
-            )
+            if not full_content or full_content.strip() == "":
+                full_content = "我已完成您的请求,请您进行检查."
+                yield full_content
             
             log_info("Agent", "Stream response completed", {"response_length": len(full_content)})
             
@@ -643,16 +696,6 @@ class AgentRunner:
             )
             
             if result.success:
-                await self.memory_manager.add_message(
-                    chat_id=chat_id,
-                    role="user",
-                    content=message
-                )
-                await self.memory_manager.add_message(
-                    chat_id=chat_id,
-                    role="assistant",
-                    content=result.response
-                )
                 log_info("Agent", "Skill execution completed", {"skill": skill.metadata.name, "response_length": len(result.response)})
                 return result.response
             else:
@@ -662,19 +705,16 @@ class AgentRunner:
             log_error("Agent", "Skill execution failed", {"skill": skill.metadata.name, "error": str(e)})
             return f"技能执行出错: {str(e)}"
     
-    async def _run_llm_conversation(self, message: str, context: list[str], chat_id: str) -> str:
+    async def _run_llm_conversation(self, message: str, context: list[str], chat_id: str, chat_type: str = "private") -> str:
         enhanced_context = context.copy()
         if self.user_location:
             enhanced_context.append(f"用户当前位置坐标: {self.user_location}")
         
-        await self.memory_manager.add_message(
-            chat_id=chat_id,
-            role="user",
-            content=message,
-            metadata={"context": enhanced_context}
+        memory_context = await self.memory_manager.get_context(
+            chat_id, 
+            message, 
+            chat_type=chat_type
         )
-        
-        memory_context = await self.memory_manager.get_context(chat_id)
         
         messages = self._build_messages_from_memory(memory_context, message, enhanced_context)
         
@@ -693,12 +733,6 @@ class AgentRunner:
             if not content or content.strip() == "":
                 content = "我已完成您的请求,请您进行检查."
                 log_error("Agent", "Empty response detected, using fallback", {"original_content": response.content})
-            
-            await self.memory_manager.add_message(
-                chat_id=chat_id,
-                role="assistant",
-                content=content
-            )
             
             log_info("Agent", "Response generated", {"response_length": len(content)})
             return content
@@ -722,6 +756,24 @@ class AgentRunner:
                     content=f"上下文信息: {ctx}"
                 ))
         
+        if memory_context.long_term_memories:
+            long_term_content = "## 长期记忆\n" + "\n".join(
+                f"- {mem}" for mem in memory_context.long_term_memories[:10]
+            )
+            messages.append(Message(
+                role="system",
+                content=long_term_content
+            ))
+        
+        if memory_context.daily_memories:
+            daily_content = "## 今日记忆\n" + "\n".join(
+                f"- {mem.content}" for mem in memory_context.daily_memories[:10]
+            )
+            messages.append(Message(
+                role="system",
+                content=daily_content
+            ))
+        
         if memory_context.working_memory:
             for key, value in memory_context.working_memory.items():
                 messages.append(Message(
@@ -734,13 +786,6 @@ class AgentRunner:
                 messages.append(Message(
                     role="system",
                     content=f"[相关记忆] {mem.content}"
-                ))
-        
-        if memory_context.conversation_history:
-            for msg in memory_context.conversation_history[-10:]:
-                messages.append(Message(
-                    role=msg.role,
-                    content=msg.content
                 ))
         
         messages.append(Message(role="user", content=message))
@@ -1096,52 +1141,8 @@ class AgentRunner:
             log_error("Agent", "Cafe search failed", {"error": str(e)})
             return f"搜索咖啡馆时出错: {str(e)}"
     
-    async def _handle_daily_report_command(self, message: str, chat_id: str, use_llm: bool = False, force_regenerate: bool = False) -> str:
-        if not self.daily_report_service:
-            return "日报服务未启用，请联系管理员配置Tavily API密钥。"
-        
-        log_info("Agent", "Handling daily report command", {"chat_id": chat_id, "use_llm": use_llm, "force_regenerate": force_regenerate})
-        
-        try:
-            from pathlib import Path
-            template_path = Path(__file__).parent.parent.parent.parent / "AI日报.md"
-            output_dir = Path(__file__).parent.parent.parent.parent / "data" / "daily_reports"
-            
-            report, local_path, feishu_token = await self.daily_report_service.generate_and_upload_report(
-                use_llm=use_llm,
-                output_dir=str(output_dir),
-                template_path=str(template_path),
-                upload_to_feishu=True,
-                permission_user_id=chat_id,
-                force_regenerate=force_regenerate
-            )
-            
-            await self._save_conversation(chat_id, message, f"日报已生成: {report.date}")
-            
-            log_info("Agent", "Daily report generated", {
-                "date": report.date, 
-                "local_path": local_path,
-                "feishu_token": feishu_token,
-                "enhanced": use_llm
-            })
-            
-            return "📰 今日AI日报已生成，可以在云文档 -> 云盘 -> 我的文件夹\\AI日报 中查看"
-            
-        except Exception as e:
-            log_error("Agent", "Daily report generation failed", {"error": str(e)})
-            return f"生成日报时出错: {str(e)}"
-    
     async def _save_conversation(self, chat_id: str, user_msg: str, assistant_msg: str):
-        await self.memory_manager.add_message(
-            chat_id=chat_id,
-            role="user",
-            content=user_msg
-        )
-        await self.memory_manager.add_message(
-            chat_id=chat_id,
-            role="assistant",
-            content=assistant_msg
-        )
+        pass
     
     async def _execute_command_force(self, message: str, context: list[str], chat_id: str) -> str:
         if not self.command_engine:

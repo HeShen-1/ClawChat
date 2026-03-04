@@ -6,13 +6,14 @@ AI每日日报生成服务 - 专业增强版
 import asyncio
 import re
 import json
-from datetime import datetime
+from datetime import datetime, timedelta, date
 from typing import Optional, Dict, Any, List, Tuple, Set, Callable, Awaitable
 from dataclasses import dataclass, field
 from collections import Counter
 
 from .base import BaseService
 from .feishu_drive import FeishuDriveService, FeishuDriveConfig
+from .dingtalk_drive import DingtalkDriveService, DingtalkDriveConfig
 from ..utils import log_info, log_error
 
 
@@ -94,7 +95,7 @@ class DailyReportService(BaseService):
         "Sora", "DALL-E", "Midjourney", "Stable Diffusion",
     }
     
-    def __init__(self, tavily_tool, llm_gateway=None, feishu_drive_config: Optional[Dict] = None):
+    def __init__(self, tavily_tool, llm_gateway=None, feishu_drive_config: Optional[Dict] = None, dingtalk_drive_config: Optional[Dict] = None):
         super().__init__()
         self.tavily_tool = tavily_tool
         self.llm_gateway = llm_gateway
@@ -102,6 +103,8 @@ class DailyReportService(BaseService):
         self._seen_urls: Set[str] = set()
         self._feishu_drive: Optional[FeishuDriveService] = None
         self._feishu_drive_config = feishu_drive_config
+        self._dingtalk_drive: Optional[DingtalkDriveService] = None
+        self._dingtalk_drive_config = dingtalk_drive_config
         self._last_report_date: Optional[str] = None
         self._last_report: Optional[DailyReport] = None
     
@@ -120,15 +123,158 @@ class DailyReportService(BaseService):
                 log_info("DailyReportService", "Feishu drive service initialized")
             except Exception as e:
                 log_error("DailyReportService", f"Failed to initialize feishu drive: {e}")
+        
+        if self._dingtalk_drive_config:
+            try:
+                config = DingtalkDriveConfig(
+                    app_key=self._dingtalk_drive_config.get("app_key", ""),
+                    app_secret=self._dingtalk_drive_config.get("app_secret", ""),
+                    folder_name=self._dingtalk_drive_config.get("folder_name", "AI日报")
+                )
+                self._dingtalk_drive = DingtalkDriveService(config)
+                await self._dingtalk_drive.initialize()
+                log_info("DailyReportService", "Dingtalk drive service initialized")
+            except Exception as e:
+                log_error("DailyReportService", f"Failed to initialize dingtalk drive: {e}")
     
     async def shutdown(self) -> None:
         if self._feishu_drive:
             await self._feishu_drive.shutdown()
+        if self._dingtalk_drive:
+            await self._dingtalk_drive.shutdown()
         log_info("DailyReportService", "Service shutdown")
     
     def _normalize_text(self, text: str) -> str:
         """标准化文本用于去重"""
         return re.sub(r'\s+', '', text.lower())
+    
+    def _parse_date_from_text(self, text: str) -> Optional[date]:
+        """从文本中解析日期，支持多种格式
+        
+        支持的格式：
+        - YYYY-MM-DD
+        - YYYY年MM月DD日
+        - MM月DD日 (默认当前年份)
+        - YYYY/MM/DD
+        - MM/DD (默认当前年份)
+        - X天前
+        - 昨天/昨日
+        - 今天/今日
+        """
+        if not text:
+            return None
+        
+        today = datetime.now().date()
+        text = text.strip()
+        
+        if '今天' in text or '今日' in text:
+            return today
+        
+        if '昨天' in text or '昨日' in text:
+            return today - timedelta(days=1)
+        
+        days_ago_match = re.search(r'(\d+)天前', text)
+        if days_ago_match:
+            days = int(days_ago_match.group(1))
+            if days <= 1:
+                return today - timedelta(days=days)
+            return None
+        
+        date_patterns = [
+            (r'(\d{4})年(\d{1,2})月(\d{1,2})日', '%Y年%m月%d日'),
+            (r'(\d{4})-(\d{1,2})-(\d{1,2})', '%Y-%m-%d'),
+            (r'(\d{4})/(\d{1,2})/(\d{1,2})', '%Y/%m/%d'),
+        ]
+        
+        for pattern, _ in date_patterns:
+            match = re.search(pattern, text)
+            if match:
+                try:
+                    year = int(match.group(1))
+                    month = int(match.group(2))
+                    day = int(match.group(3))
+                    return date(year, month, day)
+                except ValueError:
+                    continue
+        
+        month_day_patterns = [
+            r'(\d{1,2})月(\d{1,2})日',
+            r'(\d{1,2})/(\d{1,2})',
+        ]
+        
+        for pattern in month_day_patterns:
+            match = re.search(pattern, text)
+            if match:
+                try:
+                    month = int(match.group(1))
+                    day = int(match.group(2))
+                    parsed = date(today.year, month, day)
+                    if parsed > today:
+                        parsed = date(today.year - 1, month, day)
+                    return parsed
+                except ValueError:
+                    continue
+        
+        return None
+    
+    def _is_within_date_range(self, news_date: Optional[date]) -> bool:
+        """检查日期是否在今天或昨天
+        
+        Args:
+            news_date: 新闻日期，None表示无法解析
+            
+        Returns:
+            True 如果日期是今天或昨天，False 否则
+        """
+        if news_date is None:
+            return False
+        
+        today = datetime.now().date()
+        yesterday = today - timedelta(days=1)
+        
+        return news_date in (today, yesterday)
+    
+    def _filter_news_by_date(self, title: str, content: str) -> bool:
+        """严格过滤新闻日期，只保留今天或昨天的新闻
+        
+        Args:
+            title: 新闻标题
+            content: 新闻内容
+            
+        Returns:
+            True 如果新闻是今天或昨天的，False 否则
+        """
+        text = f"{title} {content}"
+        
+        news_date = self._parse_date_from_text(text)
+        
+        if self._is_within_date_range(news_date):
+            return True
+        
+        today = datetime.now().date()
+        yesterday = today - timedelta(days=1)
+        
+        old_year_patterns = []
+        for year in range(2020, today.year):
+            old_year_patterns.append(f'{year}年')
+            old_year_patterns.append(f'{year}/')
+            old_year_patterns.append(f'{year}-')
+        
+        for pattern in old_year_patterns:
+            if pattern in text:
+                return False
+        
+        relative_patterns = [
+            r'\d+小时前',
+            r'\d+分钟前',
+            r'刚刚',
+        ]
+        
+        for pattern in relative_patterns:
+            if re.search(pattern, text):
+                return True
+        
+        return False
     
     def _compute_similarity(self, text1: str, text2: str) -> float:
         """计算文本相似度"""
@@ -227,91 +373,11 @@ class DailyReportService(BaseService):
         return content
     
     def _is_recent_news(self, title: str, content: str) -> bool:
-        """检查新闻是否为最近的内容（只保留今天或昨天的新闻）"""
-        from datetime import datetime, timedelta
+        """检查新闻是否为最近的内容（只保留今天或昨天的新闻）
         
-        text = f"{title} {content}".lower()
-        today = datetime.now()
-        yesterday = today - timedelta(days=1)
-        
-        current_year = today.year
-        current_month = today.month
-        current_day = today.day
-        yesterday_month = yesterday.month
-        yesterday_day = yesterday.day
-        
-        old_year_patterns = [
-            r'2024年',
-            r'2023年',
-            r'2022年',
-            r'2021年',
-            r'2020年',
-            r'2024/',
-            r'2023/',
-            r'2022/',
-            r'2021/',
-            r'2020/',
-        ]
-        
-        for pattern in old_year_patterns:
-            if re.search(pattern, text):
-                return False
-        
-        today_patterns = [
-            rf'{current_year}年0?{current_month}月0?{current_day}日',
-            rf'{current_year}/0?{current_month}/0?{current_day}',
-            rf'{current_month}月0?{current_day}日',
-            '今天',
-            '今日',
-            '刚刚',
-            '小时前',
-            '分钟前',
-        ]
-        
-        yesterday_patterns = [
-            rf'{current_year}年0?{yesterday_month}月0?{yesterday_day}日',
-            rf'{current_year}/0?{yesterday_month}/0?{yesterday_day}',
-            '昨天',
-            '昨日',
-        ]
-        
-        for pattern in today_patterns:
-            if re.search(pattern, text):
-                return True
-        
-        for pattern in yesterday_patterns:
-            if re.search(pattern, text):
-                return True
-        
-        recent_date_pattern = rf'{current_year}年(0?{current_month}|0?{yesterday_month})月'
-        if re.search(recent_date_pattern, text):
-            day_match = re.search(rf'(\d{{1,2}})日', text)
-            if day_match:
-                day = int(day_match.group(1))
-                if (current_month == yesterday_month and day >= yesterday_day) or \
-                   (current_month != yesterday_month and day <= current_day):
-                    return True
-        
-        if re.search(r'(今天|今日|刚刚|小时前|分钟前|昨天|昨日)', text):
-            return True
-        
-        relative_time_patterns = [
-            r'\d+小时前',
-            r'\d+分钟前',
-            r'\d+天前',
-        ]
-        for pattern in relative_time_patterns:
-            match = re.search(pattern, text)
-            if match:
-                num_match = re.search(r'(\d+)', match.group(0))
-                if num_match:
-                    num = int(num_match.group(1))
-                    if '天前' in match.group(0) and num <= 1:
-                        return True
-                    elif '小时前' in match.group(0) or '分钟前' in match.group(0):
-                        return True
-        
-        return False
+        使用新的日期解析和过滤逻辑
+        """
+        return self._filter_news_by_date(title, content)
     
     def _classify_news(self, title: str, content: str) -> str:
         """分类新闻"""
@@ -1182,6 +1248,65 @@ class DailyReportService(BaseService):
             log_error("DailyReportService", f"Failed to upload report to Feishu: {e}")
             return None
     
+    async def upload_report_to_dingtalk(
+        self,
+        report: DailyReport,
+        union_id: str,
+        template_path: str = "AI日报.md",
+        folder_name: str = "AI日报"
+    ) -> Dict[str, Any]:
+        """上传日报到钉钉云盘
+        
+        Args:
+            report: 日报数据对象
+            union_id: 用户 unionId
+            template_path: 模板文件路径
+            folder_name: 钉盘文件夹名称
+            
+        Returns:
+            {
+                "success": bool,
+                "file_id": str,
+                "file_name": str,
+                "share_url": str,
+                "error": str (if failed)
+            }
+        """
+        if not self._dingtalk_drive:
+            log_error("DailyReportService", "Dingtalk drive service not initialized")
+            return {"success": False, "error": "钉钉云盘服务未初始化"}
+        
+        try:
+            content = self.render_report_with_template(report, template_path)
+            
+            date_str = datetime.now().strftime("%Y-%m-%d")
+            file_name = f"AI日报_{date_str}.md"
+            
+            result = await self._dingtalk_drive.upload_to_my_files(
+                content=content,
+                file_name=file_name,
+                union_id=union_id,
+                folder_name=folder_name
+            )
+            
+            if result.get("success"):
+                log_info("DailyReportService", "Report uploaded to Dingtalk drive", {
+                    "file_name": file_name,
+                    "folder_name": folder_name,
+                    "file_id": result.get("file_id"),
+                    "share_url": result.get("share_url", "")[:50]
+                })
+            else:
+                log_error("DailyReportService", "Failed to upload report to Dingtalk drive", {
+                    "error": result.get("error")
+                })
+            
+            return result
+            
+        except Exception as e:
+            log_error("DailyReportService", f"Failed to upload report to Dingtalk: {e}")
+            return {"success": False, "error": str(e)}
+    
     async def generate_and_upload_report(
         self,
         use_llm: bool = True,
@@ -1235,6 +1360,62 @@ class DailyReportService(BaseService):
             )
         
         return report, local_file_path, feishu_file_token
+    
+    async def upload_report_by_platform(
+        self,
+        report: DailyReport,
+        platform: str,
+        user_id: str,
+        template_path: str = "AI日报.md"
+    ) -> Dict[str, Any]:
+        """根据平台上传日报
+        
+        Args:
+            report: 日报数据对象
+            platform: 平台名称 ('feishu' 或 'dingtalk')
+            user_id: 用户ID (飞书 openid 或 钉钉 unionId)
+            template_path: 模板文件路径
+            
+        Returns:
+            {
+                "success": bool,
+                "platform": str,
+                "file_id": str,
+                "file_name": str,
+                "share_url": str,
+                "error": str (if failed)
+            }
+        """
+        if platform == 'feishu':
+            file_token = await self.upload_report_to_feishu(
+                report,
+                folder_path="我的文件夹/AI日报",
+                template_path=template_path,
+                permission_user_id=user_id
+            )
+            if file_token:
+                return {
+                    "success": True,
+                    "platform": "feishu",
+                    "file_id": file_token,
+                    "file_name": f"AI日报_{datetime.now().strftime('%Y-%m-%d')}.md",
+                    "share_url": f"https://feishu.cn/file/{file_token}"
+                }
+            else:
+                return {"success": False, "platform": "feishu", "error": "上传到飞书云盘失败"}
+        
+        elif platform == 'dingtalk':
+            result = await self.upload_report_to_dingtalk(
+                report,
+                union_id=user_id,
+                template_path=template_path,
+                folder_name="AI日报"
+            )
+            result["platform"] = "dingtalk"
+            return result
+        
+        else:
+            return {"success": False, "platform": platform, "error": f"不支持的平台: {platform}"}
 
 
 __all__ = ["DailyReportService", "DailyReport"]

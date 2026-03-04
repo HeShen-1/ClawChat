@@ -22,18 +22,6 @@ export interface UnifiedMessage {
   timestamp: number;
 }
 
-const HELP_TEXT = `可用指令列表：
-
-/帮助 - 显示此帮助信息
-/设置位置 地址 - 设置您的位置
-/上网 - 搜索附近网吧
-/吃饭 - 搜索附近餐厅
-/喝咖啡 - 搜索附近咖啡馆
-/娱乐 - 搜索附近娱乐场所
-/洗脚 - 搜索附近洗浴按摩场所
-
-提示：私聊可直接发送消息，群聊需要@机器人或使用/开头的指令`;
-
 export class QQOfficialChannel {
   private client: QQOfficialClient;
   private config: QQOfficialConfig;
@@ -59,10 +47,6 @@ export class QQOfficialChannel {
   }
 
   async sendMessage(targetId: string, targetType: 'private' | 'group', content: string, msgId?: string, eventId?: string): Promise<string | null> {
-    if (content === '/帮助' || content === '/help' || content === '/?') {
-      content = HELP_TEXT;
-    }
-    
     if (targetType === 'private') {
       return await this.client.sendPrivateMessage(targetId, content, msgId);
     } else {

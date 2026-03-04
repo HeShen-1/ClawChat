@@ -71,6 +71,7 @@ async def main():
     tavily_config = config.get("services", {}).get("tavily", {})
     daily_report_config = config.get("channels", {}).get("feishu", {}).get("dailyReport", {})
     feishu_config = config.get("channels", {}).get("feishu", {})
+    dingtalk_config = config.get("channels", {}).get("dingtalk", {})
     
     if tavily_config.get("api_key"):
         tavily_tool = TavilySearchTool(tavily_config["api_key"])
@@ -94,7 +95,20 @@ async def main():
             }
             log_info("Runner", "Feishu drive config created")
         
-        daily_report_service = DailyReportService(tavily_tool, llm, feishu_drive_config)
+        dingtalk_drive_config = None
+        dingtalk_drive_settings = dingtalk_config.get("drive", {})
+        dingtalk_app_key = dingtalk_config.get("clientId") or dingtalk_config.get("client_id") or os.getenv("DINGTALK_CLIENT_ID")
+        dingtalk_app_secret = dingtalk_config.get("clientSecret") or dingtalk_config.get("client_secret") or os.getenv("DINGTALK_CLIENT_SECRET")
+        
+        if dingtalk_drive_settings.get("enabled") and dingtalk_app_key and dingtalk_app_secret:
+            dingtalk_drive_config = {
+                "app_key": dingtalk_app_key,
+                "app_secret": dingtalk_app_secret,
+                "folder_name": dingtalk_drive_settings.get("folderName", "AI日报")
+            }
+            log_info("Runner", "Dingtalk drive config created")
+        
+        daily_report_service = DailyReportService(tavily_tool, llm, feishu_drive_config, dingtalk_drive_config)
         await daily_report_service.initialize()
         runner.set_daily_report_service(daily_report_service)
         log_info("Runner", "Daily report service initialized")

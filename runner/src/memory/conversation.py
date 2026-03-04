@@ -1,4 +1,5 @@
 import json
+import hashlib
 from pathlib import Path
 from datetime import datetime
 from typing import Optional
@@ -104,7 +105,8 @@ class ConversationMemory:
             f.write(json.dumps(message.to_dict(), ensure_ascii=False) + "\n")
     
     def _get_conversation_file(self, chat_id: str) -> Path:
-        return self.conversations_dir / f"{chat_id}.jsonl"
+        safe_id = hashlib.md5(chat_id.encode()).hexdigest()
+        return self.conversations_dir / f"{safe_id}.jsonl"
 
 
 __all__ = ["ConversationMemory"]

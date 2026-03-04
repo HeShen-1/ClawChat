@@ -33,6 +33,22 @@ channels:
       uploadToDrive: true
       driveFolderPath: "我的文件夹/AI日报"
       drivePermissionUserId: ""
+  dingtalk:
+    enabled: true
+    clientId: ""
+    clientSecret: ""
+    robotCode: ""
+    trigger:
+      group:
+        at: true
+        keyword: []
+        prefix: ["/"]
+      private:
+        enabled: true
+    messageType: "markdown"
+    drive:
+      enabled: true
+      folderName: "AI日报"
 
 features:
   streamOutput: true
@@ -49,13 +65,21 @@ services:
 
 memory:
   data_dir: "./data/memory"
-  embedding_provider: "ollama"
-  embedding_model: "qwen3-embedding:0.6b-fp16"
-  embedding_base_url: "http://localhost:11434"
+  workspace_dir: "./data/workspace"
+  embedding_provider: "default"
+  embedding_model: "all-MiniLM-L6-v2"
+  embedding_base_url: ""
   chroma_persist_dir: "./data/chroma"
   conversation_max_messages: 100
   semantic_top_k: 5
   working_memory_ttl: 3600
+  enable_markdown_memory: true
+  extra_paths: []
+  flush:
+    enabled: true
+    soft_threshold_tokens: 4000
+    system_prompt: "Session nearing compaction. Store durable memories now."
+    prompt: "Write any lasting notes to memory/YYYY-MM-DD.md; reply with NO_REPLY if nothing to store."
 
 skills:
   skill_paths:

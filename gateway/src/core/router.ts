@@ -1,19 +1,31 @@
+import { v4 as uuidv4 } from 'uuid';
 import { RpcClient } from './rpc.js';
 import { QQOfficialChannel } from '../channels/qq-official/index.js';
 import { FeishuChannel } from '../channels/feishu/index.js';
+import { DingtalkChannel } from '../channels/dingtalk/index.js';
 import { loadConfig } from '../config.js';
-import { logInfo, logError } from '../utils/logger.js';
+import { logInfo, logError, logDebug } from '../utils/logger.js';
 import { agentRouter, AgentType } from './agentRouter.js';
 import { CardBuilder } from '../channels/feishu/card-builder.js';
 import { CardActionHandler } from '../channels/feishu/card-actions.js';
+import { CardActionHandler as DingtalkCardActionHandler } from '../channels/dingtalk/card-actions.js';
 
 let rpcClient: RpcClient;
 let qqChannel: QQOfficialChannel;
 let feishuChannel: FeishuChannel | null = null;
+let dingtalkChannel: DingtalkChannel | null = null;
 let cardActionHandler: CardActionHandler | null = null;
+let dingtalkCardHandler: DingtalkCardActionHandler | null = null;
 let streamEnabled: boolean = false;
 let multiAgentRoutingEnabled: boolean = false;
 let initialized: boolean = false;
+
+const processingMessages = new Map<string, { timestamp: number, promise: Promise<void> }>();
+const MESSAGE_DEDUP_TTL = 30000;
+const recentMessageIds = new Map<string, number>();
+const MESSAGE_ID_DEDUP_TTL = 120000;
+const recentMessageContents = new Map<string, { timestamp: number, chatId: string }>();
+const CONTENT_DEDUP_TTL = 120000;
 
 export async function initRouter(): Promise<void> {
   if (initialized) {
@@ -30,7 +42,7 @@ export async function initRouter(): Promise<void> {
   await rpcClient.connect();
   logInfo('Router', 'RPC connected to Runner', { host: config.runner.host, port: config.runner.port, streamEnabled, multiAgentRoutingEnabled });
   
-  if (!config.channels['qq-official']?.enabled && !config.channels.feishu?.enabled) {
+  if (!config.channels['qq-official']?.enabled && !config.channels.feishu?.enabled && !config.channels.dingtalk?.enabled) {
     throw new Error('No channel is enabled in config.yaml');
   }
   
@@ -49,7 +61,6 @@ export async function initRouter(): Promise<void> {
       await handleMessage(msg, 'feishu');
     });
     
-    // 注册卡片动作处理器
     cardActionHandler = new CardActionHandler(feishuChannel);
     feishuChannel.onCardAction(async (event) => {
       await cardActionHandler!.handle(event);
@@ -59,25 +70,88 @@ export async function initRouter(): Promise<void> {
     logInfo('Router', 'Feishu channel connected');
   }
   
+  if (config.channels.dingtalk?.enabled) {
+    dingtalkChannel = new DingtalkChannel(config.channels.dingtalk);
+    dingtalkChannel.onMessage(async (msg) => {
+      await handleMessage(msg, 'dingtalk');
+    });
+    dingtalkCardHandler = new DingtalkCardActionHandler(dingtalkChannel);
+    dingtalkChannel.onCardAction(async (event) => {
+      await dingtalkCardHandler!.handle(event);
+    });
+    await dingtalkChannel.connect();
+    logInfo('Router', 'Dingtalk channel connected');
+  }
+  
   initialized = true;
 }
 
-export async function handleMessage(message: any, platform: 'qq' | 'feishu' = 'qq'): Promise<void> {
+export async function handleMessage(message: any, platform: 'qq' | 'feishu' | 'dingtalk' = 'qq'): Promise<void> {
+  const now = Date.now();
+  const senderId = message.sender?.id || 'unknown';
+  
+  const msgId = message.id || message.raw?.msgId || message.raw?.messageId || '';
+  const messageIdKey = `${platform}:${message.chat.id}:${msgId}`;
+  
+  if (msgId && recentMessageIds.has(messageIdKey)) {
+    logDebug('Router', 'Duplicate message ID detected, skipping', { 
+      messageIdKey, 
+      chatId: message.chat.id 
+    });
+    return;
+  }
+  
+  const contentHash = `${platform}:${message.chat.id}:${senderId}:${message.content?.substring(0, 100) || ''}`;
+  
+  const recentContent = recentMessageContents.get(contentHash);
+  if (recentContent && now - recentContent.timestamp < CONTENT_DEDUP_TTL) {
+    logDebug('Router', 'Duplicate content detected, skipping', { 
+      contentHash, 
+      currentChatId: message.chat.id,
+      previousChatId: recentContent.chatId 
+    });
+    return;
+  }
+  
+  const processingKey = `${platform}:${message.chat.id}:${senderId}:${msgId || now.toString(36)}`;
+  
+  const existing = processingMessages.get(processingKey);
+  if (existing && now - existing.timestamp < MESSAGE_DEDUP_TTL) {
+    logDebug('Router', 'Message already processing, skipping', { processingKey });
+    return;
+  }
+  
+  if (msgId) {
+    recentMessageIds.set(messageIdKey, now);
+    setTimeout(() => recentMessageIds.delete(messageIdKey), MESSAGE_ID_DEDUP_TTL);
+  }
+  
+  recentMessageContents.set(contentHash, { timestamp: now, chatId: message.chat.id });
+  setTimeout(() => recentMessageContents.delete(contentHash), CONTENT_DEDUP_TTL);
+  
+  const promise = handleMessageInternal(message, platform);
+  processingMessages.set(processingKey, { timestamp: now, promise });
+  
   try {
-    logInfo('Router', 'Processing message', { 
+    await promise;
+  } finally {
+    setTimeout(() => processingMessages.delete(processingKey), MESSAGE_DEDUP_TTL);
+  }
+}
+
+async function handleMessageInternal(message: any, platform: 'qq' | 'feishu' | 'dingtalk'): Promise<void> {
+  try {
+    const contentPreview = message.content.substring(0, 30).replace(/\n/g, ' ');
+    logInfo('Router', 'Message received', { 
       platform,
-      chat_type: message.chat.type, 
-      chat_id: message.chat.id,
-      content_preview: message.content.substring(0, 50),
-      msg_id: message.id
+      type: message.chat.type, 
+      content: contentPreview
     });
     
     const chatId = message.chat.id;
     const content = message.content.trim();
     
-    // 飞书平台：处理引导卡片触发
     if (platform === 'feishu' && feishuChannel) {
-      // 触发引导卡片的命令
       if (content === '/help' || content === '/帮助' || content === '/' || content === '/menu') {
         await sendGuideCard(message);
         return;
@@ -93,45 +167,34 @@ export async function handleMessage(message: any, platform: 'qq' | 'feishu' = 'q
         timestamp: Date.now()
       });
       
-      logInfo('Router', 'Agent routing result', {
-        agentType: routeResult.agentType,
-        confidence: routeResult.confidence,
-        metadata: routeResult.metadata
-      });
+      logInfo('Router', 'Routed', { agent: routeResult.agentType, confidence: routeResult.confidence });
     }
     
+    const sender = message.sender ? {
+      id: message.sender.id,
+      name: message.sender.name,
+      unionId: message.sender.unionId,
+      staffId: message.sender.staffId
+    } : undefined;
+    
     if (streamEnabled) {
-      await handleStreamingMessage(message, platform, chatId);
+      await handleStreamingMessage(message, platform, chatId, sender);
     } else {
       const response = await rpcClient.sendMessage(
         message.content, 
         [], 
         chatId,
         message.chat.type,
-        message.platform
+        message.platform,
+        sender
       );
       
-      logInfo('Router', 'Sending response', { 
-        platform,
-        chat_type: message.chat.type,
-        chat_id: chatId,
-        response_length: response.length
-      });
-      
-      // 飞书平台：根据回复内容决定是否发送卡片
-      if (platform === 'feishu' && feishuChannel) {
-        await sendResponseWithCard(message, response);
-      } else {
-        await sendResponse(platform, message, response);
-      }
+      await sendResponse(platform, message, response);
     }
   } catch (error) {
     logError('Router', 'Handle message error', { 
       platform,
-      error: String(error),
-      stack: (error as Error).stack,
-      chat_type: message.chat.type,
-      chat_id: message.chat.id
+      error: String(error)
     });
   }
 }
@@ -163,16 +226,21 @@ async function sendResponseWithCard(message: any, response: string): Promise<voi
   await sendResponse('feishu', message, response);
 }
 
-async function handleStreamingMessage(message: any, platform: 'qq' | 'feishu', chatId: string): Promise<void> {
+async function handleStreamingMessage(message: any, platform: 'qq' | 'feishu' | 'dingtalk', chatId: string, sender?: { id: string; name: string; unionId?: string; staffId?: string }): Promise<void> {
   let fullResponse = '';
   let lastSentContent = '';
   let lastSentMsgId: string | null = null;
-  const minChunkSize = platform === 'qq' ? 100 : 200;
-  const updateInterval = platform === 'qq' ? 1500 : 2000;
+  const minChunkSize = platform === 'qq' ? 100 : 150;
+  const updateInterval = platform === 'qq' ? 1500 : 1000;
   let lastUpdateTime = Date.now();
   let chunkCount = 0;
   let isCommandResponse = false;
   let commandResponseSent = false;
+  let firstChunkTime = 0;
+  let dingtalkOutTrackId: string | null = null;
+  let dingtalkCardAvailable = true;
+  let finalMessageSent = false;
+  let dingtalkFallbackToText = false;
   
   try {
     for await (const chunk of rpcClient.sendMessageStream(
@@ -180,79 +248,172 @@ async function handleStreamingMessage(message: any, platform: 'qq' | 'feishu', c
       [],
       chatId,
       message.chat.type,
-      message.platform
+      message.platform,
+      sender
     )) {
       if (!chunk) continue;
+      
+      if (chunkCount === 0) {
+        firstChunkTime = Date.now();
+      }
+      
       fullResponse += chunk;
       chunkCount++;
       
-      if (chunkCount === 1 && fullResponse.length < 500 && !fullResponse.includes('\n\n')) {
-        isCommandResponse = true;
+      if (chunkCount <= 3) {
+        const hasMultipleParagraphs = fullResponse.includes('\n\n');
+        const hasCodeBlock = fullResponse.includes('```');
+        const isShort = fullResponse.length < 400;
+        const hasCommandPattern = /^[^a-zA-Z]*[\/／]/.test(message.content.trim());
+        isCommandResponse = isShort && !hasMultipleParagraphs && !hasCodeBlock && hasCommandPattern;
+      }
+      
+      if (isCommandResponse && !commandResponseSent) {
+        const timeSinceFirstChunk = Date.now() - firstChunkTime;
+        if (timeSinceFirstChunk > 200 || fullResponse.length > 300) {
+          if (platform === 'dingtalk' && dingtalkChannel && dingtalkCardAvailable && !dingtalkFallbackToText) {
+            const cardId = await dingtalkChannel.sendCardMessage(
+              message.chat.id,
+              message.chat.type,
+              fullResponse,
+              1
+            );
+            if (cardId) {
+              dingtalkOutTrackId = cardId;
+              finalMessageSent = true;
+            } else {
+              dingtalkCardAvailable = false;
+              dingtalkFallbackToText = true;
+            }
+          } else if (platform !== 'dingtalk') {
+            await sendResponse(platform, message, fullResponse, null);
+            finalMessageSent = true;
+          }
+          lastSentContent = fullResponse;
+          commandResponseSent = true;
+        }
       }
       
       const now = Date.now();
       const shouldUpdate = fullResponse.length - lastSentContent.length >= minChunkSize || now - lastUpdateTime >= updateInterval;
       
-      if (!isCommandResponse && shouldUpdate) {
-        lastSentMsgId = await sendResponse(platform, message, fullResponse, lastSentMsgId);
-        lastSentContent = fullResponse;
-        lastUpdateTime = now;
+      if (!isCommandResponse && shouldUpdate && !dingtalkFallbackToText) {
+        if (platform === 'dingtalk' && dingtalkChannel && dingtalkCardAvailable) {
+          if (!dingtalkOutTrackId) {
+            const cardId = await dingtalkChannel.sendCardMessage(
+              message.chat.id,
+              message.chat.type,
+              fullResponse,
+              1
+            );
+            if (cardId) {
+              dingtalkOutTrackId = cardId;
+            } else {
+              dingtalkCardAvailable = false;
+              dingtalkFallbackToText = true;
+            }
+          } else {
+            const updateSuccess = await dingtalkChannel.updateCardMessage(
+              dingtalkOutTrackId,
+              fullResponse,
+              1,
+              false
+            );
+            if (!updateSuccess) {
+              dingtalkCardAvailable = false;
+              dingtalkFallbackToText = true;
+            }
+          }
+          lastSentContent = fullResponse;
+          lastUpdateTime = now;
+        } else if (platform !== 'dingtalk') {
+          lastSentMsgId = await sendResponse(platform, message, fullResponse, lastSentMsgId);
+          lastSentContent = fullResponse;
+          lastUpdateTime = now;
+        }
       }
     }
     
-    if (isCommandResponse) {
-      if (!commandResponseSent && fullResponse) {
+    if (isCommandResponse && !commandResponseSent && fullResponse) {
+      if (platform === 'dingtalk' && dingtalkChannel && dingtalkCardAvailable && !dingtalkFallbackToText) {
+        const cardId = await dingtalkChannel.sendCardMessage(
+          message.chat.id,
+          message.chat.type,
+          fullResponse,
+          2
+        );
+        if (cardId) {
+          dingtalkOutTrackId = cardId;
+          finalMessageSent = true;
+        } else {
+          dingtalkCardAvailable = false;
+          dingtalkFallbackToText = true;
+        }
+      } else if (platform !== 'dingtalk') {
         await sendResponse(platform, message, fullResponse, null);
-        commandResponseSent = true;
-        lastSentContent = fullResponse;
+        finalMessageSent = true;
       }
-    } else if (fullResponse && fullResponse !== lastSentContent) {
-      await sendResponse(platform, message, fullResponse, platform === 'qq' ? lastSentMsgId : null);
+      lastSentContent = fullResponse;
+    } else if (!isCommandResponse && fullResponse && fullResponse !== lastSentContent && !dingtalkFallbackToText) {
+      if (platform === 'dingtalk' && dingtalkChannel && dingtalkOutTrackId && dingtalkCardAvailable) {
+        const updateSuccess = await dingtalkChannel.updateCardMessage(
+          dingtalkOutTrackId,
+          fullResponse,
+          2,
+          true
+        );
+        if (!updateSuccess) {
+          dingtalkCardAvailable = false;
+          dingtalkFallbackToText = true;
+        } else {
+          finalMessageSent = true;
+        }
+      } else if (platform !== 'dingtalk') {
+        await sendResponse(platform, message, fullResponse, platform === 'qq' ? lastSentMsgId : null);
+        finalMessageSent = true;
+      }
     }
     
-    logInfo('Router', 'Streaming response completed', { 
+    if (!finalMessageSent && fullResponse) {
+      if (platform === 'dingtalk' && dingtalkChannel) {
+        await sendResponse(platform, message, fullResponse, null);
+        finalMessageSent = true;
+      }
+    }
+    
+    logInfo('Router', 'Response sent', { 
       platform,
-      chat_type: message.chat.type,
-      chat_id: chatId,
-      response_length: fullResponse.length,
-      chunk_count: chunkCount,
-      is_command: isCommandResponse
+      type: message.chat.type,
+      length: fullResponse.length,
+      chunks: chunkCount,
+      isCommand: isCommandResponse,
+      dingtalkFallback: dingtalkFallbackToText
     });
     
   } catch (error) {
-    logError('Router', 'Streaming message error', { 
+    logError('Router', 'Streaming error', { 
       platform,
-      error: String(error),
-      chat_id: chatId
+      error: String(error)
     });
     
-    if (fullResponse && fullResponse !== lastSentContent) {
+    if (!finalMessageSent && fullResponse && fullResponse !== lastSentContent) {
       await sendResponse(platform, message, fullResponse, null);
     }
   }
 }
 
-async function sendResponse(platform: 'qq' | 'feishu', message: any, response: string, _lastMsgId?: string | null): Promise<string | null> {
+async function sendResponse(platform: 'qq' | 'feishu' | 'dingtalk', message: any, response: string, _lastMsgId?: string | null): Promise<string | null> {
   const config = loadConfig();
   const messageReferenceEnabled = config.features?.messageReference ?? false;
   
   if (platform === 'qq') {
-    const sentMsgId = await qqChannel.sendMessage(
+    return await qqChannel.sendMessage(
       message.chat.id,
       message.chat.type,
       response,
       message.msgId,
       message.eventId
     );
-    
-    if (sentMsgId) {
-      logInfo('Router', 'Message sent successfully', { 
-        platform,
-        msg_id: sentMsgId,
-        chat_type: message.chat.type 
-      });
-    }
-    return sentMsgId;
   } else if (platform === 'feishu' && feishuChannel) {
     let replyTo: string | undefined;
     
@@ -260,28 +421,28 @@ async function sendResponse(platform: 'qq' | 'feishu', message: any, response: s
       replyTo = message.id;
     }
     
-    const sentMsgId = await feishuChannel.sendMessage(
+    return await feishuChannel.sendMessage(
       message.chat.id,
       message.chat.type,
       response,
       replyTo
     );
-    
-    if (sentMsgId) {
-      logInfo('Router', 'Message sent successfully', { 
-        platform,
-        msg_id: sentMsgId,
-        chat_type: message.chat.type,
-        has_reference: !!replyTo
-      });
-    }
-    return sentMsgId;
+  } else if (platform === 'dingtalk' && dingtalkChannel) {
+    return await dingtalkChannel.sendMessage(
+      message.chat.id,
+      message.chat.type,
+      response
+    );
   }
   return null;
 }
 
 export function getFeishuChannel(): FeishuChannel | null {
   return feishuChannel;
+}
+
+export function getDingtalkChannel(): DingtalkChannel | null {
+  return dingtalkChannel;
 }
 
 export function getRpcClient(): RpcClient {

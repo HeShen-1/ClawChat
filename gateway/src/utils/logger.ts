@@ -26,15 +26,42 @@ class Logger {
     this.level = level;
   }
 
+  private truncateValue(value: unknown, maxLength: number = 100): string {
+    if (typeof value === 'string') {
+      if (value.length <= maxLength) return value;
+      return value.substring(0, maxLength) + '...';
+    }
+    if (typeof value === 'number' || typeof value === 'boolean') {
+      return String(value);
+    }
+    if (value === null) return 'null';
+    if (value === undefined) return 'undefined';
+    const str = JSON.stringify(value);
+    if (str.length <= maxLength) return str;
+    return str.substring(0, maxLength) + '...';
+  }
+
+  private formatData(data: LogData): string {
+    const entries = Object.entries(data);
+    if (entries.length === 0) return '';
+    
+    const formatted = entries.map(([key, value]) => {
+      const truncatedValue = this.truncateValue(value);
+      return `${key}=${truncatedValue}`;
+    });
+    
+    return formatted.join(', ');
+  }
+
   private formatMessage(level: LogLevel, component: string, message: string, data?: LogData): string {
-    const timestamp = new Date().toISOString().replace('T', ' ').substring(0, 23);
+    const timestamp = new Date().toISOString().replace('T', ' ').substring(0, 19);
     const levelStr = `[${level.padEnd(5)}]`;
     const componentStr = `[${component}]`;
     
     let logLine = `${timestamp} ${levelStr} ${componentStr} ${message}`;
     
     if (data && Object.keys(data).length > 0) {
-      logLine += ` | ${JSON.stringify(data)}`;
+      logLine += ` | ${this.formatData(data)}`;
     }
     
     return logLine;

@@ -10,7 +10,7 @@ export interface AgentRouteResult {
 
 export interface MessageContext {
   content: string;
-  platform: 'qq' | 'feishu';
+  platform: 'qq' | 'feishu' | 'dingtalk';
   chatType: 'private' | 'group';
   chatId: string;
   userId?: string;
